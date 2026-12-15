@@ -1,0 +1,137 @@
+"""Declarative validation and coercion for assistant settings."""
+
+from __future__ import annotations
+
+import difflib
+import math
+from collections.abc import Callable, Collection, Mapping
+from pathlib import Path
+from typing import Any
+
+from desktop_assistant.errors import ConfigError
+
+LOG_LEVELS: tuple[str, ...] = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+LOG_FORMATS: tuple[str, ...] = ("text", "json")
+TRUE_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+FALSE_VALUES: frozenset[str] = frozenset({"0", "false", "no", "off"})
+
+Validator = Callable[[Any], Any]
+
+
+def _choice(options: tuple[str, ...], *, uppercase: bool) -> Validator:
+    def validate(value: Any) -> str:
+        text = str(value).strip()
+        candidate = text.upper() if uppercase else text.lower()
+        if candidate not in options:
+            raise ValueError(f"expected one of {', '.join(options)}; got {text!r}")
+        return candidate
+
+    return validate
+
+
+def _integer_at_least(minimum: int) -> Validator:
+    def validate(value: Any) -> int:
+        if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+            raise ValueError(f"expected an integer; got {value!r}")
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"expected an integer; got {value!r}") from None
+        if number < minimum:
+            raise ValueError(f"expected an integer of at least {minimum}; got {number}")
+        return number
+
+    return validate
+
+
+def _number_at_least(minimum: float) -> Validator:
+    def validate(value: Any) -> float:
+        if isinstance(value, bool):
+            raise ValueError(f"expected a number; got {value!r}")
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"expected a number; got {value!r}") from None
+        if not math.isfinite(number) or number < minimum:
+            raise ValueError(f"expected a number of at least {minimum}; got {value!r}")
+        return number
+
+    return validate
+
+
+def _flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in TRUE_VALUES:
+        return True
+    if text in FALSE_VALUES:
+        return False
+    raise ValueError(f"expected true or false; got {value!r}")
+
+
+def _text(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"expected a string; got {value!r}")
+    return value.strip()
+
+
+def _secret(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("expected a string")
+    return value.strip() or None
+
+
+def _path(value: Any) -> str | Path:
+    if isinstance(value, (str, Path)):
+        return value
+    raise ValueError(f"expected a filesystem path; got {type(value).__name__}")
+
+
+VALIDATORS: dict[str, Validator] = {
+    "data_dir": _path,
+    "log_level": _choice(LOG_LEVELS, uppercase=True),
+    "log_format": _choice(LOG_FORMATS, uppercase=False),
+    "log_rotate_bytes": _integer_at_least(1024),
+    "log_backup_count": _integer_at_least(0),
+    "observability_enabled": _flag,
+    "observability_retention_days": _integer_at_least(1),
+    "config_watch_interval_s": _number_at_least(0.1),
+    "llm_api_key": _secret,
+    "llm_model": _text,
+    "llm_base_url": _text,
+}
+
+
+def validate_all(
+    values: Mapping[str, Any], origins: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """Validate and coerce every supplied setting, reporting all problems at once."""
+    validated: dict[str, Any] = {}
+    problems: list[str] = []
+    labels = origins or {}
+    for name, raw in values.items():
+        validator = VALIDATORS.get(name)
+        if validator is None:
+            problems.append(f"unknown setting {name!r}")
+            continue
+        try:
+            validated[name] = validator(raw)
+        except ValueError as exc:
+            problems.append(_describe(name, str(exc), labels.get(name)))
+    if problems:
+        raise ConfigError(problems)
+    return validated
+
+
+def unknown_key_problem(name: str, source: str, valid_names: Collection[str]) -> str:
+    """Describe an unknown setting, suggesting the closest valid name when there is one."""
+    matches = difflib.get_close_matches(name, sorted(valid_names), n=1)
+    suggestion = f" (did you mean {matches[0]!r}?)" if matches else ""
+    return f"unknown setting {name!r} in {source}{suggestion}"
+
+
+def _describe(name: str, reason: str, origin: str | None) -> str:
+    return f"{name} from {origin}: {reason}" if origin else f"{name}: {reason}"

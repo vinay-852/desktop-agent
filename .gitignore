@@ -1,0 +1,45 @@
+# Secrets and local data policy
+#
+# Two classes of file must never enter version control:
+#   1. Secrets  - .env files and any config carrying credentials or API keys.
+#   2. Local data - runtime state written under the data directory (logs,
+#      observability runs, databases, caches). It is machine-specific and may
+#      contain personal content.
+# Commit only the documented placeholders: .env.example and
+# config/config.example.toml. Run `git status` before every commit; it must be
+# free of secrets and local data.
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+config.local.toml
+config/*.local.toml
+
+# --- Local runtime data ---
+data/
+*.db
+*.db-journal
+*.sqlite3
+
+# --- Python environments and bytecode ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# --- Tool caches and coverage ---
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Build artefacts ---
+dist/
+build/
+*.egg-info/
+
+# --- Editors and OS files ---
+.DS_Store
+.idea/
+.vscode/

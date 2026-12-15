@@ -1,0 +1,48 @@
+# Local Desktop Assistant - example configuration.
+#
+# Copy this file to config/config.toml (or point --config / DA_CONFIG at it) and
+# edit the values you need. Settings not listed here fall back to built-in
+# defaults.
+#
+# Precedence, lowest to highest:
+#   built-in defaults < config file < environment (DA_*) < CLI flags
+#
+# Every key below is optional. Unknown keys are rejected by `config check`.
+
+# Logging ---------------------------------------------------------------------
+
+# Console and file log level: DEBUG | INFO | WARNING | ERROR | CRITICAL.
+log_level = "INFO"
+
+# Console log format: text | json. The file log is always JSON lines.
+log_format = "text"
+
+# Rotate the file log once it reaches this size in bytes (about 5 MB).
+log_rotate_bytes = 5000000
+
+# Number of rotated file logs to keep alongside the active log.
+log_backup_count = 3
+
+# Observability ---------------------------------------------------------------
+
+# Record local run traces and events under <data_dir>/observability/runs.
+observability_enabled = true
+
+# Delete observability runs older than this many days.
+observability_retention_days = 30
+
+# Configuration ---------------------------------------------------------------
+
+# How often the config file is re-read for live reload, in seconds.
+config_watch_interval_s = 2.0
+
+# LLM (used from milestone 5) -------------------------------------------------
+
+# Provider model name. Empty means "not configured yet".
+llm_model = ""
+
+# Optional OpenAI-compatible base URL. Empty means "use the provider default".
+llm_base_url = ""
+
+# llm_api_key is deliberately NOT a file setting: it is env-only (DA_LLM_API_KEY).
+# data_dir is deliberately NOT a file setting: choose it with DA_DATA_DIR or --data-dir.

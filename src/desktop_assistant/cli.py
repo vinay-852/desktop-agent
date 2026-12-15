@@ -1,0 +1,484 @@
+"""Command line interface for the local desktop assistant.
+
+The CLI is the human entry point to the foundation layer: it prints the resolved
+configuration with the source of every value, validates it, applies live reloads,
+checks the environment and writes one local observability trace.
+
+:func:`main` never exits the process itself - it returns an exit code, so tests can
+call it directly. Expected failures are reported as ``error:`` lines on stderr: ``2``
+for configuration and usage problems, ``1`` for any other assistant error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+from desktop_assistant import __version__
+from desktop_assistant.config import (
+    ENV_PREFIX,
+    RELOAD_SAFE,
+    SOURCE_CLI,
+    SOURCE_DEFAULTS,
+    ConfigError,
+    MissingSecretError,
+    ReloadResult,
+    Settings,
+    SettingsManager,
+    SettingsWatcher,
+    configure_settings_manager,
+)
+from desktop_assistant.config.validation import unknown_key_problem
+from desktop_assistant.errors import AssistantError
+from desktop_assistant.logging_setup import configure_logging, get_logger
+from desktop_assistant.observability import Recorder, configure_recorder, latest_run_id
+from desktop_assistant.observability.run import EVENTS_FILE, SUMMARY_FILE
+from desktop_assistant.paths import ensure_data_dir, logs_dir, observability_root, resolve_data_dir
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command from ``argv`` (default: the process arguments) and return its code."""
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse exits for --help, --version and usage errors
+        return exc.code if isinstance(exc.code, int) else 0
+    try:
+        return _dispatch(args)
+    except ConfigError as exc:
+        _print_problems(exc.problems)
+        return 2
+    except AssistantError as exc:
+        _print_problems([str(exc)])
+        return 2 if isinstance(exc, MissingSecretError) else 1
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Build the command tree; the global flags are accepted at every level."""
+    global_flags = _global_parser()
+    parser = argparse.ArgumentParser(
+        prog="desktop-assistant",
+        description="Local-first desktop assistant: configuration, logging and run traces.",
+        parents=[global_flags],
+    )
+    commands = parser.add_subparsers(dest="command", metavar="command", required=True)
+
+    config = commands.add_parser(
+        "config",
+        parents=[global_flags],
+        help="inspect, validate and watch the configuration",
+    )
+    config_commands = config.add_subparsers(dest="config_command", metavar="command", required=True)
+    show = config_commands.add_parser(
+        "show",
+        parents=[global_flags],
+        help="print every resolved setting with the layer that supplied it",
+    )
+    show.add_argument(
+        "--json", action="store_true", help="print one JSON object instead of columns"
+    )
+    show.add_argument(
+        "--origins",
+        action="store_true",
+        help="accepted for symmetry: the source of every setting is always shown",
+    )
+    config_commands.add_parser(
+        "check",
+        parents=[global_flags],
+        help="validate the configuration and report every problem",
+    )
+    config_commands.add_parser(
+        "path",
+        parents=[global_flags],
+        help="print the config file path that would be used",
+    )
+    watch = config_commands.add_parser(
+        "watch",
+        parents=[global_flags],
+        help="apply configuration changes live until Ctrl-C",
+    )
+    watch.add_argument(
+        "--interval",
+        type=float,
+        metavar="SECONDS",
+        help="poll interval in seconds (default: config_watch_interval_s)",
+    )
+    commands.add_parser(
+        "doctor",
+        parents=[global_flags],
+        help="check python, configuration, data directory and git hygiene",
+    )
+    commands.add_parser(
+        "demo",
+        parents=[global_flags],
+        help="write one local observability run trace",
+    )
+    return parser
+
+
+def _global_parser() -> argparse.ArgumentParser:
+    """Return the parent parser holding the flags accepted before and after a command."""
+    # SUPPRESS defaults keep a flag set before the command from being reset by the
+    # subparser, which shares these action objects but never sees the flag itself.
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument(
+        "--config",
+        metavar="PATH",
+        default=argparse.SUPPRESS,
+        help="use this config file instead of the search order",
+    )
+    parser.add_argument(
+        "--data-dir",
+        metavar="PATH",
+        default=argparse.SUPPRESS,
+        help="use this data directory instead of the platform default",
+    )
+    parser.add_argument(
+        "--log-level",
+        metavar="LEVEL",
+        default=argparse.SUPPRESS,
+        help="override log_level for this run",
+    )
+    parser.add_argument(
+        "--set",
+        action="append",
+        metavar="KEY=VALUE",
+        default=argparse.SUPPRESS,
+        help="override any setting for this run; repeatable, e.g. --set log_format=json",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"desktop-assistant {__version__}",
+        help="print the version and exit",
+    )
+    return parser
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    """Run the command named by ``args``."""
+    overrides = _cli_overrides(args)
+    config_file = _config_file(args)
+    if args.command == "doctor":
+        return _cmd_doctor(config_file, overrides)
+    if args.command == "demo":
+        return _cmd_demo(config_file, overrides)
+    manager = configure_settings_manager(config_file=config_file, cli_overrides=overrides)
+    if args.config_command == "show":
+        return _cmd_config_show(manager, as_json=args.json)
+    if args.config_command == "check":
+        return _cmd_config_check(manager)
+    if args.config_command == "path":
+        return _cmd_config_path(manager)
+    return _cmd_config_watch(manager, args.interval)
+
+
+def _config_file(args: argparse.Namespace) -> Path | None:
+    """Return the explicit config file given on the command line, if any."""
+    raw = getattr(args, "config", None)
+    return Path(raw).expanduser() if raw else None
+
+
+def _cli_overrides(args: argparse.Namespace) -> dict[str, Any]:
+    """Merge ``--data-dir``, ``--log-level`` and ``--set`` pairs into the CLI overrides.
+
+    Values stay strings: the settings validators coerce them, so a bad value is
+    reported by the same code that validates the file and the environment.
+    """
+    overrides: dict[str, Any] = {}
+    for item in getattr(args, "set", None) or ():
+        name, separator, value = item.partition("=")
+        name = name.strip()
+        if not separator or not name:
+            raise ConfigError([f"--set expects KEY=VALUE; got {item!r}"])
+        if name not in Settings.field_names():
+            raise ConfigError([unknown_key_problem(name, SOURCE_CLI, Settings.field_names())])
+        overrides[name] = value
+    # --data-dir is a flag of its own, but it is the same layer as --set, so it must
+    # reach the manager as an override or DA_DATA_DIR would outrank it.
+    data_dir = getattr(args, "data_dir", None)
+    if data_dir:
+        overrides["data_dir"] = data_dir
+    log_level = getattr(args, "log_level", None)
+    if log_level is not None:
+        overrides["log_level"] = log_level
+    return overrides
+
+
+def _resolved_data_dir(overrides: Mapping[str, Any]) -> Path:
+    """Resolve the data directory without settings, mirroring the manager's precedence."""
+    raw = overrides.get("data_dir") or os.environ.get(f"{ENV_PREFIX}DATA_DIR")
+    return resolve_data_dir(raw)
+
+
+def _print_problems(problems: Sequence[str]) -> None:
+    """Report each problem on its own line on stderr."""
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+
+
+def _text_value(value: Any) -> str:
+    """Render one setting for the aligned text view."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value == "":
+        return '""'
+    return str(value)
+
+
+def _cmd_config_show(manager: SettingsManager, as_json: bool) -> int:
+    """Print every resolved setting, redacted, with the layer that supplied it."""
+    values = manager.settings.as_dict()
+    origins = dict(manager.origins)
+    if as_json:
+        payload = {
+            "config_file": str(manager.config_file) if manager.config_file else None,
+            "data_dir": str(manager.data_dir),
+            "settings": values,
+            "origins": origins,
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+    name_width = max(len(name) for name in values)
+    value_width = max(len(_text_value(value)) for value in values.values())
+    for name, value in values.items():
+        source = origins.get(name, SOURCE_DEFAULTS)
+        print(f"{name:<{name_width}}  {_text_value(value):<{value_width}}  {source}")
+    return 0
+
+
+def _cmd_config_check(manager: SettingsManager) -> int:
+    """Report that the whole configuration validated, naming the file in use."""
+    # A broken configuration never reaches this function: building the manager raises
+    # ConfigError with every problem, which main reports before returning 2.
+    print("configuration OK")
+    if manager.config_file is not None:
+        print(f"config file: {manager.config_file}")
+    else:
+        print("no config file found (using defaults, environment and flags)")
+    return 0
+
+
+def _cmd_config_path(manager: SettingsManager) -> int:
+    """Print the config file in use, or say that none was found."""
+    print(
+        manager.config_file
+        if manager.config_file is not None
+        else "none (using defaults, environment and flags)"
+    )
+    return 0
+
+
+def _cmd_config_watch(manager: SettingsManager, interval: float | None) -> int:
+    """Apply configuration changes live until Ctrl-C."""
+    if interval is not None and interval <= 0:
+        raise ConfigError([f"--interval must be greater than zero; got {interval}"])
+    configure_logging(manager.settings)
+    print(f"watching {_watch_target(manager)} (Ctrl-C to stop)", flush=True)
+    idle_s = 0.5  # a sleep loop keeps this thread able to receive Ctrl-C
+    watcher = SettingsWatcher(
+        manager, interval_s=interval, on_change=partial(_report_reload, manager)
+    )
+    watcher.start()
+    try:
+        while True:
+            time.sleep(idle_s)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        watcher.stop()
+    return 0
+
+
+def _watch_target(manager: SettingsManager) -> str:
+    """Describe what is being polled: the config file, or the locations searched for one."""
+    if manager.config_file is not None:
+        return str(manager.config_file)
+    return ", ".join(str(path) for path in manager.config_candidates())
+
+
+def _report_reload(manager: SettingsManager, result: ReloadResult) -> None:
+    """Print one line per change, or the problems that kept the last good settings."""
+    if result.problems:
+        _print_problems(result.problems)
+        return
+    logging_changed = False
+    for name, (old, new) in result.changed.items():
+        if name in result.requires_restart:
+            print(f"restart required: {name}", flush=True)
+        elif name in RELOAD_SAFE:
+            print(f"applied: {name} {_text_value(old)} -> {_text_value(new)}", flush=True)
+            if name.startswith("log_"):
+                logging_changed = True
+    if logging_changed:
+        # Re-install the handlers so the new level, format and rotation take effect now.
+        configure_logging(manager.settings)
+
+
+def _cmd_doctor(config_file: Path | None, overrides: Mapping[str, Any]) -> int:
+    """Run every environment, configuration and data-directory check."""
+    checks: list[tuple[str, str, str | None]] = []
+    # platform rather than sys.version_info: the check is the point, not the interpreter
+    # that is running it, and it reports the version it tested in the same place.
+    major, minor, *rest = platform.python_version_tuple()
+    python_version = ".".join((major, minor, *rest))
+    if (int(major), int(minor)) >= (3, 11):
+        checks.append(("ok", f"python {python_version}", None))
+    else:
+        checks.append(("fail", "python", f"3.11 or newer is required; found {python_version}"))
+
+    manager: SettingsManager | None = None
+    try:
+        manager = configure_settings_manager(config_file=config_file, cli_overrides=overrides)
+    except ConfigError as exc:
+        for problem in exc.problems:
+            checks.append(("fail", "configuration", problem))
+    else:
+        found = str(manager.config_file) if manager.config_file else "no config file found"
+        checks.append(("ok", "configuration valid", found))
+
+    data_dir = manager.data_dir if manager is not None else _resolved_data_dir(overrides)
+    data_dir_ok = False
+    try:
+        ensure_data_dir(data_dir)
+    except ConfigError as exc:
+        for problem in exc.problems:
+            checks.append(("fail", "data directory", problem))
+    else:
+        data_dir_ok = True
+        checks.append(("ok", f"data directory {data_dir} ({_mode(data_dir)})", None))
+
+    if manager is not None and data_dir_ok:
+        try:
+            configure_logging(manager.settings)
+        except (ConfigError, OSError) as exc:
+            checks.append(("fail", "logging", str(exc)))
+
+    checks.append(_check_writable_dir("log directory", logs_dir(data_dir)))
+
+    observability = observability_root(data_dir)
+    status, label, detail = _check_writable_dir("observability", observability)
+    if status == "ok":
+        latest = latest_run_id(data_dir)
+        detail = f"latest run {latest}" if latest else "no runs recorded yet"
+    checks.append((status, label, detail))
+
+    if manager is not None:
+        key_set = bool(manager.settings.llm_api_key)
+    else:
+        key_set = bool(os.environ.get(f"{ENV_PREFIX}LLM_API_KEY", "").strip())
+    if key_set:
+        checks.append(("ok", "llm api key set (DA_LLM_API_KEY)", None))
+    else:
+        checks.append(("note", "llm api key", "DA_LLM_API_KEY is not set; M1 needs no key"))
+
+    checks.append(_check_git_hygiene())
+
+    for status, label, detail in checks:
+        print(_render_check(status, label, detail))
+    counts = Counter(status for status, _, _ in checks)
+    print(
+        f"summary: {counts['ok']} ok, {counts['note']} note, "
+        f"{counts['skipped']} skipped, {counts['fail']} failed"
+    )
+    return 1 if counts["fail"] else 0
+
+
+def _mode(path: Path) -> str:
+    """Return the permission bits of ``path`` as an octal string."""
+    try:
+        return oct(path.stat().st_mode & 0o777)
+    except OSError:
+        return "unknown"
+
+
+def _check_writable_dir(label: str, path: Path) -> tuple[str, str, str | None]:
+    """Create ``path`` if needed and report whether it is writable."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return ("fail", label, f"cannot create {path}: {exc.strerror or exc}")
+    if not os.access(path, os.W_OK):
+        return ("fail", label, f"{path} is not writable")
+    return ("ok", f"{label} {path}", None)
+
+
+def _check_git_hygiene() -> tuple[str, str, str | None]:
+    """Report whether the local data directory or ``.env`` is tracked by git."""
+    try:
+        completed = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", "data", ".env"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ("skipped", "git hygiene", "git is not available")
+    if completed.returncode not in (0, 1):
+        # 128 and friends mean "not a repository" (or another fatal error), not a match.
+        return ("skipped", "git hygiene", "the working directory is not a git repository")
+    tracked = completed.stdout.split()
+    if tracked:
+        # --error-unmatch still lists the paths it did match, so trust stdout over the code.
+        return ("fail", "git hygiene", f"tracked by git: {', '.join(tracked)}")
+    return ("ok", "git hygiene", "data/ and .env are not tracked")
+
+
+def _render_check(status: str, label: str, detail: str | None) -> str:
+    """Render one doctor line as ``ok   <check>`` or ``FAIL <check>: <detail>``."""
+    prefix = {"ok": "ok  ", "note": "note", "fail": "FAIL", "skipped": "skipped"}[status]
+    line = f"{prefix} {label}"
+    return f"{line}: {detail}" if detail else line
+
+
+def _cmd_demo(config_file: Path | None, overrides: Mapping[str, Any]) -> int:
+    """Record one local observability run and report where it was written."""
+    manager = configure_settings_manager(config_file=config_file, cli_overrides=overrides)
+    recorder = configure_recorder(
+        manager.data_dir,
+        enabled=manager.settings.observability_enabled,
+        meta={"command": "demo"},
+    )
+    # Reading .run materialises the run, so the log lines carry its id.
+    configure_logging(manager.settings, recorder.run.run_id)
+    log = get_logger(__name__)
+    with recorder.span("demo.workflow") as workflow:
+        workflow.set_attr("steps", 3)
+        log.info("demo: configuration resolved", extra={"log_level": manager.settings.log_level})
+        with recorder.span("demo.model-call") as call:
+            # Illustrative figure only: M1 makes no model calls, so nothing is billed.
+            call.add_cost(0.0004)
+        try:
+            with recorder.span("demo.failure"):
+                raise RuntimeError("demonstration failure")
+        except RuntimeError:
+            pass  # the span already recorded status=error; the demo carries on
+    recorder.close()
+    return _report_demo(manager, recorder)
+
+
+def _report_demo(manager: SettingsManager, recorder: Recorder) -> int:
+    """Print where the demo run was written and what it recorded."""
+    run_dir = recorder.run_dir
+    # A disabled recorder still knows the run id but never creates the directory, so
+    # the setting, not run_dir, decides whether there is anything to report.
+    if not manager.settings.observability_enabled or run_dir is None:
+        print("observability is disabled (observability_enabled=false): no run was written")
+        return 0
+    print(f"run directory: {run_dir}")
+    print(f"events: {recorder.event_count}")
+    print(f"total cost: ${recorder.total_cost_usd:.6f}")
+    print(f"latest run: {latest_run_id(manager.data_dir)}")
+    print(f"inspect: {run_dir / EVENTS_FILE} and {run_dir / SUMMARY_FILE}")
+    return 0

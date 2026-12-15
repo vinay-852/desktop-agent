@@ -1,0 +1,55 @@
+"""Immutable settings schema and the classification of its fields."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any
+
+SECRET_PLACEHOLDER = "***"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Fully resolved assistant settings. Instances are immutable."""
+
+    data_dir: Path
+    log_level: str = "INFO"
+    log_format: str = "text"
+    log_rotate_bytes: int = 5_000_000
+    log_backup_count: int = 3
+    observability_enabled: bool = True
+    observability_retention_days: int = 30
+    config_watch_interval_s: float = 2.0
+    llm_api_key: str | None = None
+    llm_model: str = ""
+    llm_base_url: str = ""
+
+    @classmethod
+    def field_names(cls) -> frozenset[str]:
+        """Return the name of every setting."""
+        return frozenset(field_info.name for field_info in fields(cls))
+
+    def as_dict(self, redact: bool = True) -> dict[str, Any]:
+        """Return the settings as a plain mapping, redacting secrets by default."""
+        values: dict[str, Any] = {}
+        for field_info in fields(self):
+            value = getattr(self, field_info.name)
+            if redact and field_info.name in SECRET_SETTINGS:
+                value = SECRET_PLACEHOLDER
+            elif isinstance(value, Path):
+                value = str(value)
+            values[field_info.name] = value
+        return values
+
+
+CONFIG_FILE_SETTINGS: frozenset[str] = Settings.field_names() - {"data_dir", "llm_api_key"}
+
+SECRET_SETTINGS: frozenset[str] = frozenset({"llm_api_key"})
+
+#: Settings bound at start-up; changing them needs a new process.
+RESTART_REQUIRED: frozenset[str] = frozenset({"data_dir", "llm_api_key"})
+
+#: Everything else reloads live. Derived so a new setting cannot fall through the gap
+#: between "changed" and "applied".
+RELOAD_SAFE: frozenset[str] = Settings.field_names() - RESTART_REQUIRED
