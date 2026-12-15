@@ -147,7 +147,62 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_jobs_commands(commands, global_flags)
     _add_models_commands(commands, global_flags)
     _add_kb_commands(commands, global_flags)
+    _add_workflow_commands(commands, global_flags)
     return parser
+
+
+def _add_workflow_commands(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    global_flags: argparse.ArgumentParser,
+) -> None:
+    """Register the ``wf`` and ``memory`` groups."""
+    wf = commands.add_parser("wf", parents=[global_flags], help="run multi-step workflows")
+    wf_commands = wf.add_subparsers(dest="wf_command", metavar="command", required=True)
+    meeting = wf_commands.add_parser(
+        "meeting", parents=[global_flags], help="analyse a meeting transcript"
+    )
+    meeting.add_argument("--file", required=True)
+    meeting.add_argument("--title", default="Meeting")
+    presentation = wf_commands.add_parser(
+        "presentation", parents=[global_flags], help="build an HTML presentation"
+    )
+    presentation.add_argument("topic")
+    presentation.add_argument("--workspace")
+    presentation.add_argument("--template", default=None)
+    email = wf_commands.add_parser(
+        "email", parents=[global_flags], help="draft a reply to an email"
+    )
+    email.add_argument("--file", required=True)
+    listing = wf_commands.add_parser("list", parents=[global_flags], help="list runs")
+    listing.add_argument("--kind")
+    listing.add_argument("--status")
+    show = wf_commands.add_parser("show", parents=[global_flags], help="show one run")
+    show.add_argument("run_id")
+    resume = wf_commands.add_parser("resume", parents=[global_flags], help="resume a run")
+    resume.add_argument("run_id")
+    replay = wf_commands.add_parser("replay", parents=[global_flags], help="replay a run")
+    replay.add_argument("run_id")
+    compare = wf_commands.add_parser("compare", parents=[global_flags], help="compare two runs")
+    compare.add_argument("left")
+    compare.add_argument("right")
+
+    memory = commands.add_parser(
+        "memory", parents=[global_flags], help="inspect and clean long-term memory"
+    )
+    memory_commands = memory.add_subparsers(dest="memory_command", metavar="command", required=True)
+    memory_list = memory_commands.add_parser(
+        "list", parents=[global_flags], help="list remembered facts"
+    )
+    memory_list.add_argument("--archived", action="store_true")
+    explain = memory_commands.add_parser(
+        "explain", parents=[global_flags], help="why does the assistant believe a fact?"
+    )
+    explain.add_argument("memory_id")
+    memory_commands.add_parser(
+        "cleanup", parents=[global_flags], help="merge duplicates and archive stale facts"
+    )
+    forget = memory_commands.add_parser("forget", parents=[global_flags], help="delete a fact")
+    forget.add_argument("memory_id")
 
 
 def _add_kb_commands(
@@ -431,6 +486,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _cmd_chat(manager, args)
     if args.command == "kb":
         return _cmd_kb(manager, args)
+    if args.command == "wf":
+        return _cmd_wf(manager, args)
+    if args.command == "memory":
+        return _cmd_memory(manager, args)
     if args.command == "db":
         return _cmd_db(manager, args)
     if args.config_command == "show":
@@ -1213,6 +1272,99 @@ def _cmd_kb(manager: SettingsManager, args: argparse.Namespace) -> int:
                 f"{run['ran_at']}  k={run['k']}  questions={run['questions']}  "
                 f"recall={run['recall']:.3f}  mrr={run['mrr']:.3f}"
             )
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_wf(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """Submit, inspect and compare durable workflow runs."""
+    runtime = Runtime.open(manager.data_dir, lambda: manager.settings)
+    try:
+        command = args.wf_command
+        if command in ("meeting", "email"):
+            text = Path(args.file).expanduser().read_text(encoding="utf-8")
+            payload = (
+                {"transcript": text, "title": args.title}
+                if command == "meeting"
+                else {"message": text}
+            )
+            run = runtime.workflows.submit(command, payload)
+            print(f"run {run.id} queued ({command})")
+            return 0
+        if command == "presentation":
+            payload = {
+                "topic": args.topic,
+                "workspace": args.workspace or next(iter(manager.settings.workspaces), ""),
+                "template": args.template or manager.settings.presentation_template,
+            }
+            run = runtime.workflows.submit("presentation", payload)
+            print(f"run {run.id} queued (presentation)")
+            return 0
+        if command == "list":
+            for run in runtime.workflow_store.list(kind=args.kind, status=args.status, limit=50):
+                print(
+                    f"{run.id}  {run.kind:<12} {run.status:<9} "
+                    f"{'partial' if run.partial else ''} {run.created_at}"
+                )
+            return 0
+        if command == "show":
+            run = runtime.workflows.require(args.run_id)
+            print(
+                json.dumps(
+                    {
+                        "id": run.id,
+                        "kind": run.kind,
+                        "status": run.status,
+                        "result": run.result,
+                        "error": run.error,
+                        "steps": [step["node"] for step in runtime.workflow_store.steps(run.id)],
+                    },
+                    indent=2,
+                    default=str,
+                )
+            )
+            return 0
+        if command == "resume":
+            run = runtime.workflows.resume(args.run_id)
+            print(f"resumed {run.id} ({run.status})")
+            return 0
+        if command == "replay":
+            run = runtime.workflows.replay(args.run_id)
+            print(f"replaying as {run.id}")
+            return 0
+        comparison = runtime.workflows.compare(args.left, args.right)
+        print(json.dumps(comparison["differing_keys"], indent=2))
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_memory(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """Inspect, explain and clean long-term memory."""
+    runtime = Runtime.open(manager.data_dir, lambda: manager.settings)
+    try:
+        command = args.memory_command
+        if command == "list":
+            memories = runtime.services.memories.list(limit=200, include_archived=args.archived)
+            for memory in memories:
+                print(
+                    f"{memory.id}  {memory.status:<8} conf {memory.confidence:.2f}  "
+                    f"{memory.kind}/{memory.subject or '-'}: {memory.content[:80]}"
+                )
+            if not memories:
+                print("no memories")
+            return 0
+        if command == "explain":
+            print(
+                json.dumps(runtime.services.memories.explain(args.memory_id), indent=2, default=str)
+            )
+            return 0
+        if command == "cleanup":
+            print(json.dumps(runtime.services.memories.cleanup()))
+            return 0
+        runtime.services.memories.forget(args.memory_id)
+        print(f"forgot {args.memory_id}")
         return 0
     finally:
         runtime.close()

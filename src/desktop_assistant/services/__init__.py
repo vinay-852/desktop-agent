@@ -32,10 +32,11 @@ class Services:
         self.notes = NoteService(storage, self.bus)
         self.calendar = CalendarService(storage, self.bus)
         self.conversations = ConversationService(storage, self.bus)
-        self.memories = MemoryService(storage, self.bus)
+        self.memories = MemoryService(storage, self.bus, settings)
         self.files = FileService(settings.workspaces)
         # Set by Runtime once the gateway exists; keeps the job handler independent.
         self.knowledge: Any = None
+        self.workflows: Any = None
 
     @classmethod
     def open(cls, data_dir: Path, settings: Settings) -> Services:

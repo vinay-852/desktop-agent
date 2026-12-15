@@ -133,6 +133,13 @@ class Memory:
     updated_at: str
     deleted_at: str | None
     version: int
+    confidence: float = 0.7
+    source_type: str = "user"
+    source_ref: str = ""
+    fingerprint: str = ""
+    status: str = "active"
+    last_confirmed_at: str | None = None
+    supersedes_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

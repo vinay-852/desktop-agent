@@ -58,6 +58,10 @@ class Settings:
     knowledge_min_score: float = 0.01
     knowledge_max_file_bytes: int = 5_000_000
     knowledge_allowed_workspaces: list[str] = field(default_factory=list)
+    memory_stale_days: int = 180
+    memory_min_confidence: float = 0.4
+    brand_name: str = ""
+    presentation_template: str = "minimal"
 
     @classmethod
     def field_names(cls) -> frozenset[str]:

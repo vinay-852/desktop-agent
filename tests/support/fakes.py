@@ -54,3 +54,43 @@ class FakeChatModel(BaseChatModel):
         return ChatResult(
             generations=[ChatGeneration(message=AIMessage(content=text, usage_metadata=usage))]
         )
+
+
+class ScriptedGateway:
+    """A gateway whose answer depends on the prompt, for multi-node workflows."""
+
+    def __init__(self, router) -> None:
+        self.router = router
+        self.calls: list[tuple[str, str]] = []
+
+    def chat(
+        self,
+        messages,
+        *,
+        model=None,
+        conversation_id=None,
+        assistant="chat",
+        temperature=0.0,
+        max_tokens=None,
+    ):
+        from types import SimpleNamespace
+
+        system = str(messages[0].content) if messages else ""
+        human = str(messages[-1].content) if messages else ""
+        self.calls.append((system, human))
+        text = self.router(system, human)
+        return SimpleNamespace(
+            text=text,
+            model="scripted",
+            tokens_in=10,
+            tokens_out=5,
+            cost_usd=0.0,
+            attempts=(),
+        )
+
+    def embed(self, texts, *, model=None):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            vectors=[[0.0] for _ in texts], model="scripted", tokens=0, cost_usd=0.0
+        )

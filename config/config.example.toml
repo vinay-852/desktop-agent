@@ -140,6 +140,16 @@ knowledge_max_file_bytes = 5000000
 # Workspaces document assistants may read. Empty means every configured workspace.
 knowledge_allowed_workspaces = []
 
+# Workflows and memory (used from milestone 7) --------------------------------
+
+# Brand name shown on generated presentations, and the default template.
+brand_name = ""
+presentation_template = "minimal"   # minimal | bold | classic
+
+# Memories older than this, below the confidence floor, are archived by cleanup.
+memory_stale_days = 180
+memory_min_confidence = 0.4
+
 # api_token is deliberately NOT a file setting: it is env-only (DA_API_TOKEN).
 # llm_api_key is deliberately NOT a file setting: it is env-only (DA_LLM_API_KEY).
 # data_dir is deliberately NOT a file setting: choose it with DA_DATA_DIR or --data-dir.

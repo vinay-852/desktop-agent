@@ -609,6 +609,86 @@ MIGRATIONS: tuple[Migration, ...] = (
             "ALTER TABLE models DROP COLUMN kind",
         ),
     ),
+    Migration(
+        version=7,
+        name="durable workflow runs and memory provenance",
+        up=(
+            "ALTER TABLE memories ADD COLUMN confidence REAL NOT NULL DEFAULT 0.7",
+            "ALTER TABLE memories ADD COLUMN source_type TEXT NOT NULL DEFAULT 'user'",
+            "ALTER TABLE memories ADD COLUMN source_ref TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE memories ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE memories ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+            "ALTER TABLE memories ADD COLUMN last_confirmed_at TEXT",
+            "ALTER TABLE memories ADD COLUMN supersedes_id TEXT",
+            "CREATE INDEX idx_memories_fingerprint ON memories(fingerprint)",
+            "CREATE INDEX idx_memories_status ON memories(status)",
+            """
+            CREATE TABLE memory_conflicts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                memory_a TEXT NOT NULL,
+                memory_b TEXT NOT NULL,
+                explanation TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open'
+                    CHECK (status IN ('open', 'resolved')),
+                created_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_memory_conflicts_status ON memory_conflicts(status)",
+            """
+            CREATE TABLE workflow_runs (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                thread_id TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL DEFAULT 'queued'
+                    CHECK (status IN ('queued', 'running', 'paused', 'succeeded',
+                                      'failed', 'cancelled')),
+                input TEXT NOT NULL DEFAULT '{}',
+                result TEXT,
+                error TEXT,
+                partial INTEGER NOT NULL DEFAULT 0,
+                parent_id TEXT,
+                branch_of_step INTEGER,
+                pause_requested INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                finished_at TEXT
+            )
+            """,
+            "CREATE INDEX idx_workflow_runs_kind ON workflow_runs(kind, created_at)",
+            "CREATE INDEX idx_workflow_runs_status ON workflow_runs(status)",
+            """
+            CREATE TABLE workflow_steps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                node TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL DEFAULT 'ok',
+                error TEXT,
+                created_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_workflow_steps_run ON workflow_steps(run_id, seq)",
+        ),
+        down=(
+            "DROP INDEX idx_workflow_steps_run",
+            "DROP TABLE workflow_steps",
+            "DROP INDEX idx_workflow_runs_status",
+            "DROP INDEX idx_workflow_runs_kind",
+            "DROP TABLE workflow_runs",
+            "DROP INDEX idx_memory_conflicts_status",
+            "DROP TABLE memory_conflicts",
+            "DROP INDEX idx_memories_status",
+            "DROP INDEX idx_memories_fingerprint",
+            "ALTER TABLE memories DROP COLUMN supersedes_id",
+            "ALTER TABLE memories DROP COLUMN last_confirmed_at",
+            "ALTER TABLE memories DROP COLUMN status",
+            "ALTER TABLE memories DROP COLUMN fingerprint",
+            "ALTER TABLE memories DROP COLUMN source_ref",
+            "ALTER TABLE memories DROP COLUMN source_type",
+            "ALTER TABLE memories DROP COLUMN confidence",
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

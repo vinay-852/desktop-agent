@@ -182,7 +182,17 @@ def rebuild_index(ctx: JobContext) -> dict[str, Any]:
     return knowledge.rebuild(workspace)
 
 
+def workflow_run(ctx: JobContext) -> dict[str, Any]:
+    """Run or resume a durable workflow."""
+    runner = getattr(ctx.services, "workflows", None)
+    if runner is None:
+        raise RuntimeError("workflows are not configured in this process")
+    ctx.check_cancelled()
+    return runner.execute(ctx.job.payload["run_id"])
+
+
 DEFAULT_HANDLERS = {
+    "workflow.run": workflow_run,
     "index.folder": index_folder,
     "index.rebuild": rebuild_index,
     "demo.stream": demo_stream,

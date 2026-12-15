@@ -219,6 +219,10 @@ VALIDATORS: dict[str, Validator] = {
     "knowledge_min_score": _number_at_least(0.0),
     "knowledge_max_file_bytes": _integer_at_least(1024),
     "knowledge_allowed_workspaces": _text_list,
+    "memory_stale_days": _integer_at_least(1),
+    "memory_min_confidence": _number_at_least(0.0),
+    "brand_name": _text,
+    "presentation_template": _choice(("minimal", "bold", "classic"), uppercase=False),
 }
 
 

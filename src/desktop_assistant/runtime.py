@@ -26,6 +26,8 @@ from desktop_assistant.knowledge.service import KnowledgeService
 from desktop_assistant.knowledge.store import KnowledgeStore
 from desktop_assistant.llm import CallLog, Gateway, ModelRegistry
 from desktop_assistant.services import Services
+from desktop_assistant.workflows.runner import WorkflowRunner
+from desktop_assistant.workflows.store import WorkflowStore
 
 
 class Runtime:
@@ -79,6 +81,16 @@ class Runtime:
             settings_provider,
         )
         services.knowledge = self.knowledge
+        self.workflow_store = WorkflowStore(services.storage.db)
+        self.workflows = WorkflowRunner(
+            self.queue,
+            self.workflow_store,
+            services,
+            self.gateway,
+            self.hub,
+            settings_provider,
+        )
+        services.workflows = self.workflows
         self.assistants = build_assistants(
             self.gateway, services, settings_provider, self.knowledge
         )

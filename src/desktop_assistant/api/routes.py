@@ -155,6 +155,26 @@ def build_router(services: Services, settings: Settings) -> Router:
     router.add("POST", "/api/v1/eval/questions", _add_eval_question)
     router.add("POST", "/api/v1/eval/run", _eval_run)
     router.add("GET", "/api/v1/eval/runs", _eval_runs)
+
+    router.add("POST", "/api/v1/workflows/{kind}/runs", _start_workflow)
+    router.add("GET", "/api/v1/workflows/runs", _list_workflow_runs)
+    router.add("GET", "/api/v1/workflows/runs/{run_id}", _get_workflow_run)
+    router.add("POST", "/api/v1/workflows/runs/{run_id}/resume", _resume_workflow)
+    router.add("POST", "/api/v1/workflows/runs/{run_id}/replay", _replay_workflow)
+    router.add("POST", "/api/v1/workflows/runs/{run_id}/branch", _branch_workflow)
+    router.add("POST", "/api/v1/workflows/runs/{run_id}/pause", _pause_workflow)
+    router.add("GET", "/api/v1/workflows/runs/{run_id}/compare", _compare_workflow)
+    router.add("GET", "/api/v1/workflows/runs/{run_id}/events", _workflow_events)
+    router.add("GET", "/api/v1/meetings/trends", _meeting_trends)
+
+    router.add("GET", "/api/v1/memories", _list_memories)
+    router.add("POST", "/api/v1/memories", _remember)
+    router.add("GET", "/api/v1/memories/conflicts", _memory_conflicts)
+    router.add("POST", "/api/v1/memories/conflicts/{conflict_id}/resolve", _resolve_memory_conflict)
+    router.add("POST", "/api/v1/memories/cleanup", _cleanup_memories)
+    router.add("GET", "/api/v1/memories/{memory_id}/explain", _explain_memory)
+    router.add("PATCH", "/api/v1/memories/{memory_id}", _update_memory)
+    router.add("DELETE", "/api/v1/memories/{memory_id}", _forget_memory)
     return router
 
 
@@ -1159,3 +1179,241 @@ def _eval_runs(request: Request, params: dict[str, str], app: Application) -> Re
     runtime = _runtime(app)
     runs = runtime.knowledge.eval_runs(limit=int_query(request, "limit", 20, 1, 100))
     return Response.json({"items": runs, "count": len(runs)})
+
+
+REQUIRED_WORKFLOW_INPUT = {
+    "meeting": ("transcript",),
+    "presentation": ("topic",),
+    "email": ("message",),
+}
+
+
+def _workflow_json(run: Any) -> dict[str, Any]:
+    return {
+        "id": run.id,
+        "kind": run.kind,
+        "status": run.status,
+        "input": run.input,
+        "result": run.result,
+        "error": run.error,
+        "partial": run.partial,
+        "parent_id": run.parent_id,
+        "branch_of_step": run.branch_of_step,
+        "created_at": run.created_at,
+        "updated_at": run.updated_at,
+        "finished_at": run.finished_at,
+    }
+
+
+def _start_workflow(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    kind = params["kind"]
+    body = json_body(request)
+    for required in REQUIRED_WORKFLOW_INPUT.get(kind, ()):
+        if not str(body.get(required, "")).strip():
+            raise ApiError(
+                400,
+                "invalid_request",
+                f"{required} is required",
+                details={"field": required},
+            )
+    try:
+        run = runtime.workflows.submit(kind, body)
+    except ValueError as exc:
+        raise ApiError(400, "unknown_workflow", str(exc)) from exc
+    return Response.json(
+        {"run_id": run.id, "events_url": f"/api/v1/workflows/runs/{run.id}/events"}, 202
+    )
+
+
+def _list_workflow_runs(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    runs = runtime.workflow_store.list(
+        kind=request.query_one("kind"),
+        status=request.query_one("status"),
+        limit=int_query(request, "limit", 50, 1, 200),
+    )
+    return Response.json({"items": [_workflow_json(run) for run in runs], "count": len(runs)})
+
+
+def _get_workflow_run(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    run = runtime.workflows.require(params["run_id"])
+    return Response.json(
+        {"run": _workflow_json(run), "steps": runtime.workflow_store.steps(run.id)}
+    )
+
+
+def _resume_workflow(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    try:
+        run = runtime.workflows.resume(params["run_id"])
+    except ValueError as exc:
+        raise ApiError(409, "not_resumable", str(exc)) from exc
+    return Response.json(_workflow_json(run), 202)
+
+
+def _replay_workflow(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    run = runtime.workflows.replay(params["run_id"])
+    return Response.json(_workflow_json(run), 202)
+
+
+def _branch_workflow(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"changes", "step"})
+    changes = body.get("changes") or {}
+    if not isinstance(changes, dict):
+        raise ApiError(400, "invalid_request", "changes must be an object")
+    run = runtime.workflows.branch(params["run_id"], changes, step=body.get("step"))
+    return Response.json(_workflow_json(run), 202)
+
+
+def _pause_workflow(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json(_workflow_json(runtime.workflows.pause(params["run_id"])))
+
+
+def _compare_workflow(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    other = request.query_one("with")
+    if not other:
+        raise ApiError(400, "invalid_request", "with is required", details={"field": "with"})
+    return Response.json(runtime.workflows.compare(params["run_id"], other))
+
+
+def _workflow_events(request: Request, params: dict[str, str], app: Application) -> StreamResponse:
+    runtime = _runtime(app)
+    run = runtime.workflows.require(params["run_id"])
+    subscription = runtime.hub.subscribe({f"run:{run.id}"}, _last_event_id(request))
+    terminal = run.status in ("succeeded", "failed", "cancelled")
+    keepalive_s = app.settings.stream_keepalive_s
+
+    def events() -> Any:
+        try:
+            while True:
+                event = subscription.get(keepalive_s if not terminal else 0.01)
+                if event is None:
+                    if terminal:
+                        break
+                    yield keepalive()
+                    continue
+                yield event.to_sse()
+                if event.event == "run.node" and terminal:
+                    break
+            current = runtime.workflow_store.get(run.id)
+            status = current.status if current else "unknown"
+            payload = json.dumps({"run_id": run.id, "status": status})
+            yield f"event: run.status\ndata: {payload}\n\n".encode()
+        finally:
+            runtime.hub.unsubscribe(subscription)
+
+    return StreamResponse(
+        200,
+        {"Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store"},
+        events(),
+    )
+
+
+def _meeting_trends(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json({"items": runtime.workflows.meeting_trends()})
+
+
+def _memory_json(memory: Any) -> dict[str, Any]:
+    return {
+        "id": memory.id,
+        "kind": memory.kind,
+        "subject": memory.subject,
+        "content": memory.content,
+        "confidence": memory.confidence,
+        "source_type": memory.source_type,
+        "source_ref": memory.source_ref,
+        "status": memory.status,
+        "last_confirmed_at": memory.last_confirmed_at,
+        "created_at": memory.created_at,
+    }
+
+
+def _list_memories(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    include_archived = request.query_one("archived") in ("true", "1")
+    memories = runtime.services.memories.list(
+        limit=int_query(request, "limit", 100, 1, 500),
+        include_archived=include_archived,
+    )
+    return Response.json(
+        {"items": [_memory_json(memory) for memory in memories], "count": len(memories)}
+    )
+
+
+def _remember(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(
+        body,
+        {"content", "kind", "subject", "source_type", "source_ref", "confidence"},
+    )
+    memory = runtime.services.memories.remember(
+        content=body.get("content"),
+        kind=str(body.get("kind", "fact")),
+        subject=str(body.get("subject", "")),
+        source_type=str(body.get("source_type", "user")),
+        source_ref=str(body.get("source_ref", "")),
+        confidence=float(body.get("confidence", 0.7)),
+    )
+    return Response.json(_memory_json(memory), 201)
+
+
+def _explain_memory(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json(runtime.services.memories.explain(params["memory_id"]))
+
+
+def _update_memory(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"confidence", "status"})
+    memory = runtime.services.memories.require(params["memory_id"])
+    if "confidence" in body:
+        memory = runtime.services.memories.set_confidence(memory.id, float(body["confidence"]))
+    if "status" in body:
+        status = str(body["status"])
+        if status == "archived":
+            memory = runtime.services.memories.archive(memory.id)
+        elif status == "active":
+            memory = runtime.services.memories.restore(memory.id)
+        else:
+            raise ApiError(400, "invalid_request", "status must be active or archived")
+    return Response.json(_memory_json(memory))
+
+
+def _forget_memory(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    runtime.services.memories.forget(params["memory_id"])
+    return Response.empty(204)
+
+
+def _cleanup_memories(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json(runtime.services.memories.cleanup())
+
+
+def _memory_conflicts(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    conflicts = runtime.services.memories.conflicts(request.query_one("status", "open") or "open")
+    return Response.json({"items": conflicts, "count": len(conflicts)})
+
+
+def _resolve_memory_conflict(
+    request: Request, params: dict[str, str], app: Application
+) -> Response:
+    runtime = _runtime(app)
+    try:
+        conflict_id = int(params["conflict_id"])
+    except ValueError as exc:
+        raise ApiError(400, "invalid_request", "id must be a number") from exc
+    if not runtime.services.memories.resolve_conflict(conflict_id):
+        raise NotFoundError("memory conflict", params["conflict_id"])
+    return Response.empty(204)

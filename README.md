@@ -4,11 +4,12 @@ A local-first backend for a desktop assistant. Everything runs on your machine: 
 logging, run traces, stored records and (from later milestones) model calls stay in a local data
 directory, and secrets are read from the environment only. This repository delivers milestones
 **M1 (foundation)**, **M2 (data layer)**, **M3 (service layer and local API)**, **M4 (concurrent
-work, streaming and background jobs)**, **M5 (LLM gateway and first agents)** and **M6 (knowledge
-and RAG)**: layered configuration, structured logging, local observability, a SQLite data layer with
-history and search, a service layer, a loopback HTTP API with an offline explorer, a durable job
-queue, a model gateway with LangChain/LangGraph assistants, and a local document index with hybrid
-retrieval and cited answers. The runtime is standard library except for
+work, streaming and background jobs)**, **M5 (LLM gateway and first agents)**, **M6 (knowledge and
+RAG)** and **M7 (LangGraph assistants and long-term memory)**: layered configuration, structured
+logging, local observability, a SQLite data layer with history and search, a service layer, a
+loopback HTTP API with an offline explorer, a durable job queue, a model gateway with
+LangChain/LangGraph assistants, a local document index with hybrid retrieval and cited answers, and
+durable multi-step workflows with explainable long-term memory. The runtime is standard library except for
 `langchain-core` and `langgraph`; the only network calls are to the model provider the user
 configures, from the gateway, and every key is read from the environment.
 
@@ -91,6 +92,10 @@ The config file is searched in this order, first match wins:
 | `knowledge_min_score`          | `0.01`    | Below this an answer is "not found" |
 | `knowledge_max_file_bytes`     | `5000000` | Largest file indexed                |
 | `knowledge_allowed_workspaces` | `[]`      | Workspaces document assistants may read |
+| `brand_name`                   | `""`      | Name shown on generated presentations |
+| `presentation_template`        | `minimal` | `minimal`, `bold` or `classic`      |
+| `memory_stale_days`            | `180`     | Age at which weak facts are archived |
+| `memory_min_confidence`        | `0.4`     | Confidence below which stale facts go |
 | `llm_model`                    | `""`      | Provider model name, from M5        |
 | `llm_base_url`                 | `""`      | Optional OpenAI-compatible base URL |
 
@@ -203,6 +208,43 @@ model is called. Answers cite passages by number and return them as structured s
 Two documents that disagree are surfaced, not silently resolved: the top passages from different
 files are compared, and a contradiction is stored for review at `/api/v1/contradictions`. PDFs and
 images are recorded as skipped with a reason; OCR is out of scope.
+
+## Workflows and long-term memory
+
+Three multi-step assistants run as durable LangGraph graphs, checkpointed in SQLite and executed as
+jobs, so a restart continues where the run stopped. Every node is recorded in a run journal, and
+runs can be inspected, resumed, replayed, branched and compared.
+
+```bash
+desktop-assistant wf meeting --file transcript.txt     # decisions, actions, tasks, meeting note
+desktop-assistant wf presentation "Quarterly review" --template bold
+desktop-assistant wf email --file message.txt          # a draft, warnings, never sent
+desktop-assistant wf list --kind meeting
+desktop-assistant wf show <run-id>
+desktop-assistant wf resume <run-id>
+desktop-assistant wf replay <run-id>
+desktop-assistant wf compare <run-id> <other-run-id>
+```
+
+The meeting analyzer extracts actions and decisions in parallel; if one branch fails the run
+succeeds as `partial` with the error named. Commitments become tasks carrying a marker derived from
+the transcript and the action, so re-running the same meeting creates nothing twice and `GET
+/api/v1/meetings/trends` counts them by owner.
+
+Presentations are a single self-contained HTML file (inline CSS and SVG charts) written into a
+workspace, with a bounded critique/revise loop and three templates. The email assistant analyses
+intent, flags sensitive content, drafts a reply, critiques it once and returns `sent: false`.
+
+Long-term memory keeps provenance, confidence, a fingerprint and a status for every fact. Identical
+facts are confirmed rather than duplicated; contradictions are recorded for review; cleanup merges
+duplicates and archives stale weak facts; and `memory explain` answers "why do you believe this?"
+with the source, the history and any conflict.
+
+```bash
+desktop-assistant memory list
+desktop-assistant memory explain <memory-id>
+desktop-assistant memory cleanup
+```
 
 ## Background work
 
@@ -335,7 +377,7 @@ desktop-agent/
 ├── docs/                        # milestone plans and ADRs
 ├── src/desktop_assistant/       # the package (config/, observability/, storage/,
 │                                # services/, api/, jobs/, llm/, assistants/,
-│                                # knowledge/) + runtime.py
+│                                # knowledge/, workflows/) + runtime.py
 ├── tests/                       # pytest suite, all against temporary data
 ├── .env.example                 # documented environment placeholders
 ├── pyproject.toml               # packaging, pytest and ruff configuration
@@ -362,7 +404,7 @@ data directory and a temporary database; no test touches real user data.
 | M4        | done        |
 | M5        | done        |
 | M6        | done        |
-| M7        | not started |
+| M7        | done        |
 | M8        | not started |
 | M9        | not started |
 | M10       | not started |
@@ -373,4 +415,5 @@ idempotency, recurrence, limits, hooks and request traces. M4 covers the job que
 schedules, streaming, resumable uploads, caching and job traces. M5 covers the model registry, the
 gateway with retries, fallback and cost accounting, and the chat, personal, calendar and task
 assistants. M6 covers folder indexing, hybrid retrieval, cited answers, contradictions and the
-retrieval evaluation. Later milestones are not started.
+retrieval evaluation. M7 covers durable workflows (meeting, presentation, email) and long-term
+memory with provenance, conflicts and cleanup. Later milestones are not started.
