@@ -150,6 +150,35 @@ presentation_template = "minimal"   # minimal | bold | classic
 memory_stale_days = 180
 memory_min_confidence = 0.4
 
+# Safety and trust (used from milestone 8) ------------------------------------
+
+# Turn the policy engine off only for debugging; the default protects the user.
+safety_enabled = true
+
+# Actions that need the user's approval before they run.
+require_approval = [
+  "create_task", "create_event", "move_event", "cancel_event",
+  "complete_task", "remember", "forget",
+]
+
+# Alert when a day's model spend passes this many dollars.
+spend_alert_usd = 5.0
+
+# Alert when one indexing run reads more files than this.
+file_access_alert_threshold = 200
+
+# Replace personal information with stable tokens before a model call.
+pii_redaction_enabled = true
+
+# Per-assistant limits. Omit an assistant to leave it unrestricted.
+[assistant_limits.calendar]
+tools = ["list_events", "create_event", "move_event", "cancel_event", "recall"]
+workspaces = ["workspace"]
+
+[assistant_limits.task]
+tools = ["list_tasks", "create_task", "complete_task", "recall"]
+daily_spend_usd = 2.0
+
 # api_token is deliberately NOT a file setting: it is env-only (DA_API_TOKEN).
 # llm_api_key is deliberately NOT a file setting: it is env-only (DA_LLM_API_KEY).
 # data_dir is deliberately NOT a file setting: choose it with DA_DATA_DIR or --data-dir.

@@ -7,6 +7,7 @@ come from the M2/M5 services, so a restart loses nothing.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ from langgraph.graph import END, StateGraph
 from desktop_assistant.assistants import tools as tool_registry
 from desktop_assistant.config import Settings
 from desktop_assistant.llm.gateway import Completion, Gateway
+from desktop_assistant.safety.injection import is_suspicious, wrap_untrusted
+from desktop_assistant.safety.policy import Decision
 from desktop_assistant.services import Services
 
 
@@ -32,6 +35,9 @@ class AgentState(TypedDict, total=False):
     completion: Completion | None
     model: str | None
     conversation_id: str | None
+    dry_run: bool
+    tainted: bool
+    dry_run_previews: list[dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,8 @@ class AssistantReply:
     tools_used: list[str] = field(default_factory=list)
     sources: list[dict[str, Any]] = field(default_factory=list)
     conflicts: list[dict[str, Any]] = field(default_factory=list)
+    dry_run: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 JSON_CONTRACT = (
@@ -112,6 +120,7 @@ class Assistant:
         *,
         conversation_id: str | None = None,
         model: str | None = None,
+        dry_run: bool = False,
     ) -> AssistantReply:
         """Answer one message, persisting the conversation and remembering context."""
         conversation = (
@@ -125,7 +134,7 @@ class Assistant:
         ]
         self._services.conversations.add_message(conversation.id, role="user", content=message)
         answer, completion, tools_used, extra = self._answer(
-            message, history, conversation.id, model
+            message, history, conversation.id, model, dry_run=dry_run
         )
         self._services.conversations.add_message(conversation.id, role="assistant", content=answer)
         return AssistantReply(
@@ -139,6 +148,8 @@ class Assistant:
             tools_used=tools_used,
             sources=list(extra.get("sources") or []),
             conflicts=list(extra.get("conflicts") or []),
+            dry_run=list(extra.get("dry_run") or []),
+            warnings=list(extra.get("warnings") or []),
         )
 
     def _answer(
@@ -147,6 +158,8 @@ class Assistant:
         history: list[BaseMessage],
         conversation_id: str,
         model: str | None,
+        *,
+        dry_run: bool = False,
     ) -> tuple[str, Completion | None, list[str], dict[str, Any]]:
         """Produce one answer; subclasses can replace the graph with another strategy."""
         state: AgentState = {
@@ -157,11 +170,19 @@ class Assistant:
             "tools_used": [],
             "model": model,
             "conversation_id": conversation_id,
+            "dry_run": dry_run,
+            "tainted": False,
+            "dry_run_previews": [],
         }
         final = self._graph.invoke(state)
         completion: Completion | None = final.get("completion")
         answer = final.get("reply") or (completion.text if completion else "")
-        return answer, completion, list(final.get("tools_used") or []), {}
+        return (
+            answer,
+            completion,
+            list(final.get("tools_used") or []),
+            {"dry_run": final.get("dry_run_previews") or []},
+        )
 
     def system_prompt(self) -> str:
         """Build the system prompt, including tools and recent memories."""
@@ -224,10 +245,55 @@ class Assistant:
     def _act(self, state: AgentState) -> AgentState:
         action = state.get("action") or {}
         name = str(action.get("name", ""))
-        result = tool_registry.execute(self._services, name, action.get("args"))
+        args = action.get("args") if isinstance(action.get("args"), dict) else {}
+        tainted = bool(state.get("tainted"))
+        previews = list(state.get("dry_run_previews", []))
+        policy = getattr(self._services, "policy", None)
+        audit = getattr(self._services, "audit", None)
+        approvals = getattr(self._services, "approvals", None)
+        spend = getattr(self._services, "spend_today", lambda _name: 0.0)
+        decision = (
+            policy.decide(
+                self.name,
+                name,
+                args,
+                tainted=tainted,
+                workspace=args.get("workspace"),
+                daily_spend=spend(self.name),
+                dry_run=bool(state.get("dry_run")),
+            )
+            if policy is not None
+            else Decision(True, False, "no policy")
+        )
+        if not decision.allowed:
+            result = {"error": f"blocked by policy: {decision.reason}"}
+            self._audit(audit, "policy.denied", name, "denied", {"reason": decision.reason})
+        elif state.get("dry_run"):
+            result = {"dry_run": decision.preview}
+            previews.append(decision.preview)
+            self._audit(audit, "policy.dry_run", name, "ok", decision.preview)
+        elif decision.requires_approval and approvals is not None:
+            approval = approvals.create(
+                assistant=self.name,
+                action=name,
+                args=args,
+                reason=decision.reason,
+                conversation_id=state.get("conversation_id"),
+            )
+            result = {
+                "approval_required": approval.id,
+                "reason": decision.reason,
+            }
+            previews.append(decision.preview)
+        else:
+            result = tool_registry.execute(self._services, name, args)
+            self._audit(audit, "tool.executed", name, "ok", {"args": args})
+            if is_suspicious(json.dumps(result, default=str)):
+                tainted = True
         completion = state.get("completion")
+        described = tool_registry.describe_result(result)
         observation = HumanMessage(
-            content=f"Tool result for {name}: {tool_registry.describe_result(result)}"
+            content=f"Tool result for {name}: {wrap_untrusted('tool', described)}"
         )
         messages = list(state["messages"])
         if completion is not None:
@@ -238,7 +304,24 @@ class Assistant:
             "steps": state.get("steps", 0) + 1,
             "action": None,
             "tools_used": [*state.get("tools_used", []), name],
+            "tainted": tainted,
+            "dry_run_previews": previews,
         }
+
+    def _audit(
+        self,
+        audit: Any,
+        action: str,
+        target: str,
+        outcome: str,
+        detail: dict[str, Any],
+    ) -> None:
+        if audit is None:
+            return
+        with contextlib.suppress(Exception):
+            audit.append(
+                actor=self.name, action=action, target=target, outcome=outcome, detail=detail
+            )
 
     def _respond(self, state: AgentState) -> AgentState:
         completion = self._gateway.chat(

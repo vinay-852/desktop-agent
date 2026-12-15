@@ -148,7 +148,51 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_models_commands(commands, global_flags)
     _add_kb_commands(commands, global_flags)
     _add_workflow_commands(commands, global_flags)
+    _add_safety_commands(commands, global_flags)
     return parser
+
+
+def _add_safety_commands(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    global_flags: argparse.ArgumentParser,
+) -> None:
+    """Register approvals, audit, alerts and data commands."""
+    approvals = commands.add_parser(
+        "approvals", parents=[global_flags], help="actions waiting for your approval"
+    )
+    approvals.add_argument("--status", default="pending")
+    approve = commands.add_parser(
+        "approve", parents=[global_flags], help="approve and run a pending action"
+    )
+    approve.add_argument("approval_id")
+    reject = commands.add_parser("reject", parents=[global_flags], help="reject a pending action")
+    reject.add_argument("approval_id")
+    audit = commands.add_parser(
+        "audit", parents=[global_flags], help="what the system did, and whether it was altered"
+    )
+    audit.add_argument("--limit", type=int, default=50)
+    audit.add_argument("--action")
+    audit.add_argument("--verify", action="store_true")
+    alerts = commands.add_parser(
+        "alerts", parents=[global_flags], help="unusual spend or file access"
+    )
+    alerts.add_argument("--status", default="open")
+    alerts.add_argument("--ack", type=int, default=None)
+    data = commands.add_parser(
+        "data", parents=[global_flags], help="take your data out, or erase it"
+    )
+    data_commands = data.add_subparsers(dest="data_command", metavar="command", required=True)
+    data_commands.add_parser("summary", parents=[global_flags], help="what exists")
+    export = data_commands.add_parser(
+        "export", parents=[global_flags], help="write a JSON export to a file"
+    )
+    export.add_argument("path")
+    export.add_argument("--files", action="store_true", help="include workspace files")
+    delete = data_commands.add_parser(
+        "delete", parents=[global_flags], help="permanently erase everything"
+    )
+    delete.add_argument("--yes", action="store_true", help="confirm the deletion")
+    delete.add_argument("--files", action="store_true", help="also delete workspace files")
 
 
 def _add_workflow_commands(
@@ -490,6 +534,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _cmd_wf(manager, args)
     if args.command == "memory":
         return _cmd_memory(manager, args)
+    if args.command in ("approvals", "approve", "reject", "audit", "alerts", "data"):
+        return _cmd_safety(manager, args)
     if args.command == "db":
         return _cmd_db(manager, args)
     if args.config_command == "show":
@@ -1365,6 +1411,66 @@ def _cmd_memory(manager: SettingsManager, args: argparse.Namespace) -> int:
             return 0
         runtime.services.memories.forget(args.memory_id)
         print(f"forgot {args.memory_id}")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_safety(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """Approvals, audit, alerts and data control."""
+    runtime = Runtime.open(manager.data_dir, lambda: manager.settings)
+    try:
+        command = args.command
+        if command == "approvals":
+            approvals = runtime.approvals.list(args.status)
+            for approval in approvals:
+                print(
+                    f"{approval.id}  {approval.status:<9} {approval.assistant:<10} "
+                    f"{approval.action}  {approval.reason}"
+                )
+            if not approvals:
+                print("no pending approvals")
+            return 0
+        if command == "approve":
+            approval, result = runtime.approvals.approve(args.approval_id)
+            print(json.dumps(result, indent=2, default=str))
+            return 0
+        if command == "reject":
+            approval = runtime.approvals.reject(args.approval_id)
+            print(f"rejected {approval.id}")
+            return 0
+        if command == "audit":
+            if args.verify:
+                print(json.dumps(runtime.audit.verify()))
+                return 0
+            for entry in runtime.audit.entries(limit=args.limit, action=args.action):
+                print(
+                    f"{entry['seq']:>4} {entry['at']} {entry['actor']:<10} "
+                    f"{entry['action']:<20} {entry['outcome']:<6} {entry['target']}"
+                )
+            return 0
+        if command == "alerts":
+            if args.ack is not None:
+                runtime.alerts.acknowledge(args.ack)
+                print(f"acknowledged {args.ack}")
+                return 0
+            for alert in runtime.alerts.list(args.status):
+                print(f"{alert['id']}  {alert['kind']:<12} {alert['message']}")
+            return 0
+        if args.data_command == "summary":
+            print(json.dumps(runtime.data.summary(), indent=2, default=str))
+            return 0
+        if args.data_command == "export":
+            bundle = runtime.data.export(include_files=args.files)
+            Path(args.path).expanduser().write_text(
+                json.dumps(bundle, indent=2, default=str), encoding="utf-8"
+            )
+            print(f"exported {sum(len(rows) for rows in bundle['tables'].values())} rows")
+            return 0
+        if not args.yes:
+            raise ConfigError(["pass --yes to confirm permanent deletion"])
+        result = runtime.data.purge("DELETE EVERYTHING", include_workspace_files=args.files)
+        print(json.dumps(result["verification"], indent=2, default=str))
         return 0
     finally:
         runtime.close()

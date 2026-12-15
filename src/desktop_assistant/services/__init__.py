@@ -37,6 +37,14 @@ class Services:
         # Set by Runtime once the gateway exists; keeps the job handler independent.
         self.knowledge: Any = None
         self.workflows: Any = None
+        self.policy: Any = None
+        self.approvals: Any = None
+        self.audit: Any = None
+        self.alerts: Any = None
+        self.monitor: Any = None
+        self.pii: Any = None
+        self.data: Any = None
+        self.spend_today: Any = None
 
     @classmethod
     def open(cls, data_dir: Path, settings: Settings) -> Services:

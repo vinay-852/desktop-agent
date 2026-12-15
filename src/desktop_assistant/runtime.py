@@ -25,6 +25,15 @@ from desktop_assistant.knowledge.retrieval import Retriever
 from desktop_assistant.knowledge.service import KnowledgeService
 from desktop_assistant.knowledge.store import KnowledgeStore
 from desktop_assistant.llm import CallLog, Gateway, ModelRegistry
+from desktop_assistant.safety import (
+    AlertService,
+    ApprovalService,
+    AuditLog,
+    DataManager,
+    PIIRedactor,
+    Policy,
+    SafetyMonitor,
+)
 from desktop_assistant.services import Services
 from desktop_assistant.workflows.runner import WorkflowRunner
 from desktop_assistant.workflows.store import WorkflowStore
@@ -58,6 +67,15 @@ class Runtime:
         )
         self.runner = JobRunner(self.queue, services, self.hub, recorder, settings_provider)
         self.scheduler = Scheduler(services.storage, self.queue, self.hub, settings_provider)
+        self.audit = AuditLog(services.storage.db)
+        self.alerts = AlertService(services.storage.db, self.hub)
+        self.monitor = SafetyMonitor(services.storage.db, self.alerts, settings_provider)
+        settings_now = settings_provider()
+        self.pii = PIIRedactor(
+            services.storage.db,
+            enabled=bool(getattr(settings_now, "pii_redaction_enabled", True)),
+        )
+        self.policy = Policy(settings_provider)
         self.models = ModelRegistry(services.storage.db, settings_provider)
         self.call_log = CallLog(services.storage.db)
         self.gateway = Gateway(
@@ -65,6 +83,8 @@ class Runtime:
             self.call_log,
             settings_provider,
             recorder=recorder,
+            pii=self.pii,
+            on_call=lambda assistant, cost: self.monitor.after_call(assistant, cost),
         )
         settings = settings_provider()
         self.embedder = (
@@ -81,6 +101,21 @@ class Runtime:
             settings_provider,
         )
         services.knowledge = self.knowledge
+        services.policy = self.policy
+        services.audit = self.audit
+        services.alerts = self.alerts
+        services.monitor = self.monitor
+        services.pii = self.pii
+        services.spend_today = self.monitor.spend_today
+        self.approvals = ApprovalService(services.storage.db, services, self.audit)
+        services.approvals = self.approvals
+        self.data = DataManager(
+            services.storage.db,
+            self.data_dir,
+            lambda: services.files.roots(),
+            self.audit,
+        )
+        services.data = self.data
         self.workflow_store = WorkflowStore(services.storage.db)
         self.workflows = WorkflowRunner(
             self.queue,

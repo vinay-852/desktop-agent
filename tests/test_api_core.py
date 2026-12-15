@@ -96,7 +96,7 @@ def test_health_reports_versions(app: Application) -> None:
     body = as_json(api_call(app, "GET", "/api/v1/health"))
     assert body["status"] == "ok"
     assert body["api_version"] == "v1"
-    assert body["schema_version"] == 7
+    assert body["schema_version"] == 8
     assert body["versions"] == [{"name": "v1", "status": "current"}]
 
 

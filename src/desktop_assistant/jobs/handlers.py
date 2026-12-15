@@ -164,12 +164,20 @@ def index_folder(ctx: JobContext) -> dict[str, Any]:
         raise RuntimeError("knowledge is not configured in this process")
     workspace = str(ctx.job.payload["workspace"])
     path = str(ctx.job.payload.get("path", ""))
-    return knowledge.index(
+    summary = knowledge.index(
         workspace,
         path,
         progress=lambda value: ctx.progress(value),
         check_cancel=ctx.check_cancelled,
     )
+    monitor = getattr(ctx.services, "monitor", None)
+    if monitor is not None:
+        monitor.after_index(
+            int(summary.get("indexed", 0))
+            + int(summary.get("unchanged", 0))
+            + int(summary.get("skipped", 0))
+        )
+    return summary
 
 
 def rebuild_index(ctx: JobContext) -> dict[str, Any]:

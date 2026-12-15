@@ -36,6 +36,8 @@ class KnowledgeAssistant(Assistant):
         history: list[Any],
         conversation_id: str,
         model: str | None,
+        *,
+        dry_run: bool = False,
     ) -> tuple[str, Completion | None, list[str], dict[str, Any]]:
         if self.mode == "table":
             answer = self._knowledge.table_answer(message, model=model)
@@ -51,7 +53,11 @@ class KnowledgeAssistant(Assistant):
             answer.text,
             answer.completion,
             [],
-            {"sources": answer.sources, "conflicts": answer.conflicts},
+            {
+                "sources": answer.sources,
+                "conflicts": answer.conflicts,
+                "warnings": answer.warnings,
+            },
         )
 
 

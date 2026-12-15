@@ -8,6 +8,7 @@ call time, registered for redaction and never returned.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -130,8 +131,10 @@ class Gateway:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         require_keys: bool = True,
+        pii: Any = None,
+        on_call: Callable[[str, float], None] | None = None,
     ) -> None:
-        """Wire the gateway; the factory and clock are injectable for tests."""
+        """Wire the gateway; the factory, clock, PII and callback are injectable."""
         self._registry = registry
         self._calls = calls
         self._settings = settings_provider
@@ -140,6 +143,8 @@ class Gateway:
         self._sleep = sleep
         self._clock = clock
         self._require_keys = require_keys
+        self._pii = pii
+        self._on_call = on_call
         self._models: dict[str, BaseChatModel] = {}
 
     def chat(
@@ -164,6 +169,7 @@ class Gateway:
         if not chain:
             raise GatewayExhaustedError("no model could be used: " + "; ".join(skipped), ())
 
+        protected = self._protect(messages, conversation_id)
         attempts: list[Attempt] = []
         for record in chain:
             key = self._registry.key_for(record)
@@ -173,7 +179,7 @@ class Gateway:
                 started = self._clock()
                 try:
                     text, tokens_in, tokens_out, estimated = self._invoke(
-                        record, messages, temperature, max_tokens
+                        record, protected, temperature, max_tokens
                     )
                 except ModelUnavailableError:
                     raise
@@ -218,6 +224,8 @@ class Gateway:
                         continue
                     break
                 else:
+                    if self._pii is not None:
+                        text = self._pii.restore(text, conversation_id)
                     cost = record.price(tokens_in, tokens_out)
                     duration = (self._clock() - started) * 1000.0
                     attempt = Attempt(
@@ -233,6 +241,10 @@ class Gateway:
                     )
                     attempts.append(attempt)
                     self._record(record, attempt, conversation_id, assistant, request_text, text)
+                    if self._on_call is not None:
+                        # A monitor must never break a model call.
+                        with contextlib.suppress(Exception):
+                            self._on_call(assistant, cost)
                     return Completion(
                         text=text,
                         model=record.name,
@@ -272,7 +284,12 @@ class Gateway:
         for attempt_no in range(1, settings.llm_retries + 2):
             started = self._clock()
             try:
-                vectors, tokens = client.embed(list(texts))
+                protected_texts = (
+                    [self._pii.protect(text) for text in texts]
+                    if self._pii is not None
+                    else list(texts)
+                )
+                vectors, tokens = client.embed(protected_texts)
             except ProviderError as exc:
                 duration = (self._clock() - started) * 1000.0
                 attempts.append(
@@ -311,6 +328,20 @@ class Gateway:
             )
             return EmbeddingResult(vectors=vectors, model=record.name, tokens=tokens, cost_usd=cost)
         raise GatewayExhaustedError("embedding failed", attempts)
+
+    def _protect(
+        self, messages: Sequence[BaseMessage], conversation_id: str | None
+    ) -> list[BaseMessage]:
+        if self._pii is None:
+            return list(messages)
+        protected: list[BaseMessage] = []
+        for message in messages:
+            safe = self._pii.protect(_message_text(message), conversation_id)
+            try:
+                protected.append(message.model_copy(update={"content": safe}))
+            except Exception:  # older message types
+                protected.append(type(message)(content=safe))
+        return protected
 
     def _chain(self, requested: str) -> tuple[list[ModelRecord], list[str]]:
         """Return usable models in order, and why any were skipped."""

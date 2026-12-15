@@ -158,6 +158,28 @@ def _fallback_triggers(value: Any) -> list[str]:
     return names
 
 
+def _assistant_limits(value: Any) -> dict[str, dict[str, object]]:
+    if not isinstance(value, Mapping):
+        raise ValueError("expected a table of assistant names to limits")
+    limits: dict[str, dict[str, object]] = {}
+    for name, raw in value.items():
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"limits for {name!r} must be a table")
+        allowed = {"tools", "workspaces", "daily_spend_usd"}
+        unknown = set(raw) - allowed
+        if unknown:
+            raise ValueError(f"unknown limit(s) for {name!r}: {', '.join(sorted(unknown))}")
+        entry: dict[str, object] = {}
+        if "tools" in raw:
+            entry["tools"] = _text_list(raw["tools"])
+        if "workspaces" in raw:
+            entry["workspaces"] = _text_list(raw["workspaces"])
+        if "daily_spend_usd" in raw:
+            entry["daily_spend_usd"] = float(raw["daily_spend_usd"])
+        limits[str(name)] = entry
+    return limits
+
+
 def _hook_urls(value: Any) -> list[str]:
     if isinstance(value, str):
         value = [item.strip() for item in value.split(",") if item.strip()]
@@ -223,6 +245,12 @@ VALIDATORS: dict[str, Validator] = {
     "memory_min_confidence": _number_at_least(0.0),
     "brand_name": _text,
     "presentation_template": _choice(("minimal", "bold", "classic"), uppercase=False),
+    "safety_enabled": _flag,
+    "require_approval": _text_list,
+    "assistant_limits": _assistant_limits,
+    "spend_alert_usd": _number_at_least(0.0),
+    "file_access_alert_threshold": _integer_at_least(1),
+    "pii_redaction_enabled": _flag,
 }
 
 

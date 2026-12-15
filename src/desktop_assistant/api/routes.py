@@ -175,6 +175,17 @@ def build_router(services: Services, settings: Settings) -> Router:
     router.add("GET", "/api/v1/memories/{memory_id}/explain", _explain_memory)
     router.add("PATCH", "/api/v1/memories/{memory_id}", _update_memory)
     router.add("DELETE", "/api/v1/memories/{memory_id}", _forget_memory)
+
+    router.add("GET", "/api/v1/approvals", _list_approvals)
+    router.add("POST", "/api/v1/approvals/{approval_id}/approve", _approve)
+    router.add("POST", "/api/v1/approvals/{approval_id}/reject", _reject)
+    router.add("GET", "/api/v1/audit", _audit_entries)
+    router.add("GET", "/api/v1/audit/verify", _audit_verify)
+    router.add("GET", "/api/v1/alerts", _list_alerts)
+    router.add("POST", "/api/v1/alerts/{alert_id}/ack", _ack_alert)
+    router.add("GET", "/api/v1/data/summary", _data_summary)
+    router.add("GET", "/api/v1/data/export", _data_export)
+    router.add("POST", "/api/v1/data/delete", _data_delete)
     return router
 
 
@@ -960,7 +971,7 @@ def _assistant_message(request: Request, params: dict[str, str], app: Applicatio
     if assistant is None:
         raise NotFoundError("assistant", params["assistant"])
     body = json_body(request)
-    reject_unknown(body, {"message", "conversation_id", "model"})
+    reject_unknown(body, {"message", "conversation_id", "model", "dry_run"})
     message = body.get("message")
     if not isinstance(message, str) or not message.strip():
         raise ApiError(400, "invalid_request", "message is required", details={"field": "message"})
@@ -968,6 +979,7 @@ def _assistant_message(request: Request, params: dict[str, str], app: Applicatio
         message,
         conversation_id=body.get("conversation_id"),
         model=body.get("model"),
+        dry_run=bool(body.get("dry_run", False)),
     )
     return Response.json(
         {
@@ -983,6 +995,8 @@ def _assistant_message(request: Request, params: dict[str, str], app: Applicatio
             "tools_used": reply.tools_used,
             "sources": reply.sources,
             "conflicts": reply.conflicts,
+            "dry_run": reply.dry_run,
+            "warnings": reply.warnings,
         }
     )
 
@@ -1417,3 +1431,110 @@ def _resolve_memory_conflict(
     if not runtime.services.memories.resolve_conflict(conflict_id):
         raise NotFoundError("memory conflict", params["conflict_id"])
     return Response.empty(204)
+
+
+def _approval_json(approval: Any) -> dict[str, Any]:
+    return {
+        "id": approval.id,
+        "assistant": approval.assistant,
+        "action": approval.action,
+        "args": approval.args,
+        "reason": approval.reason,
+        "status": approval.status,
+        "conversation_id": approval.conversation_id,
+        "result": approval.result,
+        "created_at": approval.created_at,
+        "decided_at": approval.decided_at,
+    }
+
+
+def _list_approvals(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    approvals = runtime.approvals.list(
+        request.query_one("status", "pending") or "pending",
+        limit=int_query(request, "limit", 50, 1, 200),
+    )
+    return Response.json(
+        {"items": [_approval_json(item) for item in approvals], "count": len(approvals)}
+    )
+
+
+def _approve(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    try:
+        approval, result = runtime.approvals.approve(params["approval_id"])
+    except KeyError as exc:
+        raise NotFoundError("approval", params["approval_id"]) from exc
+    except ValueError as exc:
+        raise ApiError(409, "not_pending", str(exc)) from exc
+    return Response.json({"approval": _approval_json(approval), "result": result})
+
+
+def _reject(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    try:
+        approval = runtime.approvals.reject(params["approval_id"])
+    except KeyError as exc:
+        raise NotFoundError("approval", params["approval_id"]) from exc
+    except ValueError as exc:
+        raise ApiError(409, "not_pending", str(exc)) from exc
+    return Response.json(_approval_json(approval))
+
+
+def _audit_entries(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    entries = runtime.audit.entries(
+        limit=int_query(request, "limit", 100, 1, 500),
+        action=request.query_one("action"),
+    )
+    return Response.json({"items": entries, "count": len(entries)})
+
+
+def _audit_verify(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json(runtime.audit.verify())
+
+
+def _list_alerts(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    alerts = runtime.alerts.list(
+        request.query_one("status", "open") or "open",
+        limit=int_query(request, "limit", 50, 1, 200),
+    )
+    return Response.json({"items": alerts, "count": len(alerts)})
+
+
+def _ack_alert(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    try:
+        alert_id = int(params["alert_id"])
+    except ValueError as exc:
+        raise ApiError(400, "invalid_request", "id must be a number") from exc
+    if not runtime.alerts.acknowledge(alert_id):
+        raise NotFoundError("alert", params["alert_id"])
+    return Response.empty(204)
+
+
+def _data_summary(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json(runtime.data.summary())
+
+
+def _data_export(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    include_files = request.query_one("files") in ("true", "1")
+    return Response.json(runtime.data.export(include_files=include_files))
+
+
+def _data_delete(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"confirm", "include_workspace_files"})
+    try:
+        result = runtime.data.purge(
+            str(body.get("confirm", "")),
+            include_workspace_files=bool(body.get("include_workspace_files", False)),
+        )
+    except ValueError as exc:
+        raise ApiError(400, "confirmation_required", str(exc)) from exc
+    return Response.json(result)

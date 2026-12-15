@@ -689,6 +689,74 @@ MIGRATIONS: tuple[Migration, ...] = (
             "ALTER TABLE memories DROP COLUMN confidence",
         ),
     ),
+    Migration(
+        version=8,
+        name="approvals, audit log, alerts and PII map",
+        up=(
+            """
+            CREATE TABLE approvals (
+                id TEXT PRIMARY KEY,
+                assistant TEXT NOT NULL,
+                action TEXT NOT NULL,
+                args TEXT NOT NULL DEFAULT '{}',
+                reason TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'approved', 'rejected', 'expired')),
+                conversation_id TEXT,
+                result TEXT,
+                created_at TEXT NOT NULL,
+                decided_at TEXT
+            )
+            """,
+            "CREATE INDEX idx_approvals_status ON approvals(status, created_at)",
+            """
+            CREATE TABLE audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                seq INTEGER NOT NULL UNIQUE,
+                at TEXT NOT NULL,
+                actor TEXT NOT NULL DEFAULT 'system',
+                action TEXT NOT NULL,
+                target TEXT NOT NULL DEFAULT '',
+                outcome TEXT NOT NULL DEFAULT 'ok',
+                detail TEXT NOT NULL DEFAULT '{}',
+                prev_hash TEXT NOT NULL,
+                hash TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_audit_at ON audit_log(at)",
+            """
+            CREATE TABLE alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                message TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL DEFAULT 'open'
+                    CHECK (status IN ('open', 'acknowledged')),
+                created_at TEXT NOT NULL,
+                acknowledged_at TEXT
+            )
+            """,
+            "CREATE INDEX idx_alerts_status ON alerts(status)",
+            """
+            CREATE TABLE pii_map (
+                conversation_id TEXT NOT NULL,
+                token TEXT NOT NULL,
+                value TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (conversation_id, token)
+            )
+            """,
+        ),
+        down=(
+            "DROP TABLE pii_map",
+            "DROP INDEX idx_alerts_status",
+            "DROP TABLE alerts",
+            "DROP INDEX idx_audit_at",
+            "DROP TABLE audit_log",
+            "DROP INDEX idx_approvals_status",
+            "DROP TABLE approvals",
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

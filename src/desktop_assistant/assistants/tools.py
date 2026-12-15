@@ -104,6 +104,11 @@ def _remember(services: Services, args: dict[str, Any]) -> dict[str, Any]:
     return {"memory_id": memory.id, "content": memory.content}
 
 
+def _forget(services: Services, args: dict[str, Any]) -> dict[str, Any]:
+    memory = services.memories.forget(args["memory_id"])
+    return {"memory_id": memory.id, "status": "forgotten"}
+
+
 def _recall(services: Services, args: dict[str, Any]) -> dict[str, Any]:
     memories = services.memories.recall(args.get("query"), limit=10)
     return {"items": [{"memory_id": item.id, "content": item.content} for item in memories]}
@@ -159,6 +164,13 @@ TOOLS: dict[str, Tool] = {
         {"status": "open, done or cancelled"},
         (),
         _list_tasks,
+    ),
+    "forget": Tool(
+        "forget",
+        "Delete a remembered fact the user no longer wants kept.",
+        {"memory_id": "the memory id"},
+        ("memory_id",),
+        _forget,
     ),
     "remember": Tool(
         "remember",

@@ -13,6 +13,7 @@ from desktop_assistant.errors import ValidationError
 from desktop_assistant.knowledge.indexer import Indexer
 from desktop_assistant.knowledge.retrieval import Retrieved, Retriever
 from desktop_assistant.knowledge.store import KnowledgeStore
+from desktop_assistant.safety.injection import scan, wrap_untrusted
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class Answer:
     found: bool
     sources: list[dict[str, Any]] = field(default_factory=list)
     conflicts: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     completion: Any = None
 
 
@@ -165,8 +167,16 @@ class KnowledgeService:
                 text="I could not find that in your documents.",
                 found=False,
             )
+        warnings: list[str] = []
+        for item in usable:
+            findings = scan(item.text)
+            if findings:
+                warnings.append(
+                    f"{item.path} contains instruction-like text ({findings[0].kind}); "
+                    "it was treated as data"
+                )
         passages = "\n\n".join(
-            f"[{index}] {item.path} ({item.title})\n{item.text[:2000]}"
+            f"[{index}] {item.path} ({item.title})\n" + wrap_untrusted(item.path, item.text[:2000])
             for index, item in enumerate(usable, start=1)
         )
         completion = self._gateway.chat(
@@ -186,6 +196,7 @@ class KnowledgeService:
             found=True,
             sources=sources,
             conflicts=conflicts,
+            warnings=warnings,
             completion=completion,
         )
 

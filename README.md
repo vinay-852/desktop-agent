@@ -5,11 +5,12 @@ logging, run traces, stored records and (from later milestones) model calls stay
 directory, and secrets are read from the environment only. This repository delivers milestones
 **M1 (foundation)**, **M2 (data layer)**, **M3 (service layer and local API)**, **M4 (concurrent
 work, streaming and background jobs)**, **M5 (LLM gateway and first agents)**, **M6 (knowledge and
-RAG)** and **M7 (LangGraph assistants and long-term memory)**: layered configuration, structured
-logging, local observability, a SQLite data layer with history and search, a service layer, a
-loopback HTTP API with an offline explorer, a durable job queue, a model gateway with
-LangChain/LangGraph assistants, a local document index with hybrid retrieval and cited answers, and
-durable multi-step workflows with explainable long-term memory. The runtime is standard library except for
+RAG)**, **M7 (LangGraph assistants and long-term memory)** and **M8 (safety, control and trust)**:
+layered configuration, structured logging, local observability, a SQLite data layer with history and
+search, a service layer, a loopback HTTP API with an offline explorer, a durable job queue, a model
+gateway with LangChain/LangGraph assistants, a local document index with hybrid retrieval and cited
+answers, durable multi-step workflows with explainable long-term memory, and a safety layer with
+policy, approvals, audit, PII redaction and checked data deletion. The runtime is standard library except for
 `langchain-core` and `langgraph`; the only network calls are to the model provider the user
 configures, from the gateway, and every key is read from the environment.
 
@@ -96,6 +97,12 @@ The config file is searched in this order, first match wins:
 | `presentation_template`        | `minimal` | `minimal`, `bold` or `classic`      |
 | `memory_stale_days`            | `180`     | Age at which weak facts are archived |
 | `memory_min_confidence`        | `0.4`     | Confidence below which stale facts go |
+| `safety_enabled`               | `true`    | Policy engine on                    |
+| `require_approval`             | mutating tools | Actions needing the user's approval |
+| `assistant_limits`             | `{}`      | Per-assistant tools, workspaces, daily spend |
+| `spend_alert_usd`              | `5.0`     | Alert above this daily spend        |
+| `file_access_alert_threshold`  | `200`     | Alert above this many files per run |
+| `pii_redaction_enabled`        | `true`    | Tokenise personal data before model calls |
 | `llm_model`                    | `""`      | Provider model name, from M5        |
 | `llm_base_url`                 | `""`      | Optional OpenAI-compatible base URL |
 
@@ -246,6 +253,36 @@ desktop-assistant memory explain <memory-id>
 desktop-assistant memory cleanup
 ```
 
+## Safety and control
+
+Every tool call passes a policy built from settings, not code. Mutating actions wait for approval,
+dry-run previews them, and a hash-chained audit log records what happened and why.
+
+```bash
+desktop-assistant approvals              # what is waiting
+desktop-assistant approve <id>
+desktop-assistant reject <id>
+desktop-assistant audit --verify         # is the record intact?
+desktop-assistant alerts
+desktop-assistant data summary
+desktop-assistant data export backup.json --files
+desktop-assistant data delete --yes      # permanent, verified, includes the audit
+```
+
+- **Untrusted content**: documents, emails and tool output are scanned for instruction-like text,
+  wrapped as data, and reported in warnings; content can never silently drive a write.
+- **Policy**: per-assistant allowed tools, workspaces and daily spend; a write proposed after reading
+  untrusted content always needs approval.
+- **Dry-run**: `POST /api/v1/assistants/task/messages {"message": "...", "dry_run": true}` returns
+  the exact action and arguments without executing.
+- **Audit**: append-only hash chain; `/api/v1/audit/verify` names the first altered entry.
+- **PII**: emails, phones, IBANs, cards and postcodes become stable conversation-scoped tokens
+  before any model call and are restored locally.
+- **Alerts**: unusual spend and unusually large indexing runs raise an alert once per day.
+- **Data control**: JSON export; permanent deletion of every table, trace, log, upload and artifact,
+  followed by VACUUM and a verification report. The threat review is in
+  [`docs/API-THREAT-REVIEW.md`](docs/API-THREAT-REVIEW.md).
+
 ## Background work
 
 `desktop-assistant api serve` also starts a small worker pool and the scheduler. Jobs live in
@@ -377,7 +414,7 @@ desktop-agent/
 ├── docs/                        # milestone plans and ADRs
 ├── src/desktop_assistant/       # the package (config/, observability/, storage/,
 │                                # services/, api/, jobs/, llm/, assistants/,
-│                                # knowledge/, workflows/) + runtime.py
+│                                # knowledge/, workflows/, safety/) + runtime.py
 ├── tests/                       # pytest suite, all against temporary data
 ├── .env.example                 # documented environment placeholders
 ├── pyproject.toml               # packaging, pytest and ruff configuration
@@ -405,7 +442,7 @@ data directory and a temporary database; no test touches real user data.
 | M5        | done        |
 | M6        | done        |
 | M7        | done        |
-| M8        | not started |
+| M8        | done        |
 | M9        | not started |
 | M10       | not started |
 
@@ -416,4 +453,6 @@ schedules, streaming, resumable uploads, caching and job traces. M5 covers the m
 gateway with retries, fallback and cost accounting, and the chat, personal, calendar and task
 assistants. M6 covers folder indexing, hybrid retrieval, cited answers, contradictions and the
 retrieval evaluation. M7 covers durable workflows (meeting, presentation, email) and long-term
-memory with provenance, conflicts and cleanup. Later milestones are not started.
+memory with provenance, conflicts and cleanup. M8 covers injection defence, the policy engine,
+approvals, dry-run, the audit chain, PII redaction, alerts and checked data deletion. Later
+milestones are not started.

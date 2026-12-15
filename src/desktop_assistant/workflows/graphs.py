@@ -20,6 +20,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, StateGraph
 
 from desktop_assistant import secrets
+from desktop_assistant.safety.injection import is_suspicious
 from desktop_assistant.workflows.artifacts import (
     render_email_draft,
     render_presentation,
@@ -178,6 +179,11 @@ def _segment(state: MeetingState, config: RunnableConfig) -> MeetingState:
     turns = parse_transcript(transcript)
     speakers = sorted({turn["speaker"] for turn in turns})
     meeting_id = hashlib.sha256(transcript.encode()).hexdigest()[:12]
+    warnings = (
+        ["instruction-like content in the transcript; treated as data"]
+        if is_suspicious(transcript)
+        else []
+    )
     update = {
         "turns": turns,
         "speakers": speakers,
@@ -185,6 +191,7 @@ def _segment(state: MeetingState, config: RunnableConfig) -> MeetingState:
         "title": state.get("title") or "Meeting",
     }
     _record(config, "segment", {"speakers": speakers, "turns": len(turns)})
+    update["warnings"] = warnings
     return update
 
 
@@ -278,6 +285,7 @@ def _summarise(state: MeetingState, config: RunnableConfig) -> MeetingState:
         "note_id": note.id,
         "partial": partial,
         "errors": state.get("errors", []),
+        "warnings": state.get("warnings", []),
     }
     _record(config, "summarise", {"note_id": note.id, "partial": partial})
     return {"summary": summary, "note_id": note.id, "partial": partial, "result": result}
