@@ -90,6 +90,11 @@ const ENDPOINTS = [
   ["POST", "/api/v1/uploads/{upload_id}/complete", "finish and import"],
   ["GET", "/api/v1/schedules", "scheduled reminders and briefings"],
   ["GET", "/api/v1/briefing?tz=Europe/London", "today's briefing"],
+  ["GET", "/api/v1/models", "models, prices and the default"],
+  ["GET", "/api/v1/providers", "providers and key status"],
+  ["GET", "/api/v1/costs", "spend so far"],
+  ["GET", "/api/v1/assistants", "the built-in assistants"],
+  ["POST", "/api/v1/assistants/chat/messages", "talk to an assistant"],
 ];
 
 const tokenInput = document.getElementById("token");

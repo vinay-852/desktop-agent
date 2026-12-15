@@ -55,6 +55,16 @@ def test_scrub_text_removes_credential_shapes(value: str) -> None:
     assert secrets.scrub_text(f"auth {value} end") == "auth *** end"
 
 
+def test_api_paths_are_not_redacted() -> None:
+    line = "POST /api/v1/assistants/chat/messages -> 200 (12.3 ms)"
+    assert secrets.scrub_text(line) == line
+
+
+def test_long_base64_credentials_are_still_redacted() -> None:
+    value = "AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789"
+    assert secrets.scrub_text(f"token {value} end") == "token *** end"
+
+
 def test_scrub_text_leaves_ordinary_text_alone() -> None:
     text = "the quick brown fox jumped over 42 lazy dogs"
 

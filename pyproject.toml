@@ -9,7 +9,10 @@ description = "Local-first desktop assistant backend: configuration, logging and
 readme = "README.md"
 requires-python = ">=3.11"
 # Runtime is stdlib-only by design: no third-party imports outside of tests and linting.
-dependencies = []
+dependencies = [
+    "langchain-core>=0.3,<2",
+    "langgraph>=0.2,<2",
+]
 
 [dependency-groups]
 dev = [

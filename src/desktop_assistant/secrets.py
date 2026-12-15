@@ -32,7 +32,10 @@ SECRET_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"|ghp_[A-Za-z0-9]{20,}"  # GitHub personal access tokens
     r"|AKIA[0-9A-Z]{16}"  # AWS access key ids
     r"|\b[A-Fa-f0-9]{32,}\b"  # long hex runs (hashes, secrets)
-    r"|[A-Za-z0-9+/]{32,}={0,2}"  # long base64 runs
+    # Long base64 runs, but not paths: no "/" in the class, and all three character
+    # kinds must appear, so "api/v1/assistants/chat/messages" stays readable in logs.
+    r"|(?=[A-Za-z0-9+]*[A-Z])(?=[A-Za-z0-9+]*[a-z])(?=[A-Za-z0-9+]*\d)"
+    r"[A-Za-z0-9+]{40,}={0,2}"
 )
 
 _MIN_SECRET_LENGTH: Final[int] = 8

@@ -46,7 +46,9 @@ class FakeClock:
 class MockServer:
     """Loopback HTTP server that records every request and answers with canned JSON."""
 
-    def __init__(self) -> None:
+    def __init__(self, response: dict[str, Any] | None = None, status: int = 200) -> None:
+        self.response = response if response is not None else CANNED_RESPONSE
+        self.status = status
         self.requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), _handler_for(self))
@@ -92,8 +94,8 @@ def _handler_for(server: MockServer) -> type[BaseHTTPRequestHandler]:
             if length:
                 self.rfile.read(length)
             server.record(self.command, self.path, dict(self.headers.items()))
-            body = json.dumps(CANNED_RESPONSE).encode("utf-8")
-            self.send_response(200)
+            body = json.dumps(server.response).encode("utf-8")
+            self.send_response(server.status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

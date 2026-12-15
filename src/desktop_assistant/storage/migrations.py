@@ -430,6 +430,69 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE jobs",
         ),
     ),
+    Migration(
+        version=5,
+        name="models, model calls and runtime settings",
+        up=(
+            """
+            CREATE TABLE models (
+                name TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                base_url TEXT NOT NULL DEFAULT '',
+                input_price REAL NOT NULL DEFAULT 0,
+                output_price REAL NOT NULL DEFAULT 0,
+                context_window INTEGER NOT NULL DEFAULT 0,
+                strength INTEGER NOT NULL DEFAULT 3 CHECK (strength BETWEEN 1 AND 5),
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_models_provider ON models(provider)",
+            """
+            CREATE TABLE llm_calls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT,
+                conversation_id TEXT,
+                assistant TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL,
+                provider TEXT NOT NULL DEFAULT '',
+                attempt INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL CHECK (status IN ('ok', 'failed')),
+                error_kind TEXT,
+                error TEXT,
+                tokens_in INTEGER NOT NULL DEFAULT 0,
+                tokens_out INTEGER NOT NULL DEFAULT 0,
+                cost_usd REAL NOT NULL DEFAULT 0,
+                duration_ms REAL,
+                usage_estimated INTEGER NOT NULL DEFAULT 0,
+                request_text TEXT,
+                response_text TEXT,
+                created_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_llm_calls_created ON llm_calls(created_at)",
+            "CREATE INDEX idx_llm_calls_model ON llm_calls(model)",
+            "CREATE INDEX idx_llm_calls_conversation ON llm_calls(conversation_id)",
+            """
+            CREATE TABLE runtime_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+        ),
+        down=(
+            "DROP TABLE runtime_settings",
+            "DROP INDEX idx_llm_calls_conversation",
+            "DROP INDEX idx_llm_calls_model",
+            "DROP INDEX idx_llm_calls_created",
+            "DROP TABLE llm_calls",
+            "DROP INDEX idx_models_provider",
+            "DROP TABLE models",
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

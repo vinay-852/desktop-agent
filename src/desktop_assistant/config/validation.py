@@ -129,6 +129,35 @@ def _workspaces(value: Any) -> dict[str, str]:
     return workspaces
 
 
+def _text_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = [item.strip() for item in value.split(",") if item.strip()]
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("expected a list of names")
+    names = [str(item).strip() for item in value if str(item).strip()]
+    return names
+
+
+FALLBACK_TRIGGERS: tuple[str, ...] = (
+    "timeout",
+    "rate_limit",
+    "server_error",
+    "auth",
+    "connection",
+    "invalid_request",
+)
+
+
+def _fallback_triggers(value: Any) -> list[str]:
+    names = _text_list(value)
+    unknown = [name for name in names if name not in FALLBACK_TRIGGERS]
+    if unknown:
+        raise ValueError(
+            f"unknown trigger(s) {', '.join(unknown)}; use {', '.join(FALLBACK_TRIGGERS)}"
+        )
+    return names
+
+
 def _hook_urls(value: Any) -> list[str]:
     if isinstance(value, str):
         value = [item.strip() for item in value.split(",") if item.strip()]
@@ -176,6 +205,13 @@ VALIDATORS: dict[str, Validator] = {
     "scheduler_interval_s": _number_at_least(1.0),
     "cache_ttl_s": _integer_at_least(0),
     "stream_keepalive_s": _number_at_least(1.0),
+    "default_model": _text,
+    "model_fallbacks": _text_list,
+    "llm_retries": _integer_at_least(0),
+    "llm_retry_base_s": _number_at_least(0.0),
+    "llm_timeout_s": _number_at_least(1.0),
+    "llm_fallback_on": _fallback_triggers,
+    "llm_max_steps": _integer_at_least(1),
 }
 
 

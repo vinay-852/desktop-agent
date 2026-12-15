@@ -1,0 +1,326 @@
+"""Assistants as LangGraph state machines.
+
+Each turn is a small graph: think (ask the model), act (run one tool through the
+services) and, when the step budget runs out, respond. Conversation history and memory
+come from the M2/M5 services, so a restart loses nothing.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, TypedDict
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langgraph.graph import END, StateGraph
+
+from desktop_assistant.assistants import tools as tool_registry
+from desktop_assistant.config import Settings
+from desktop_assistant.llm.gateway import Completion, Gateway
+from desktop_assistant.services import Services
+
+
+class AgentState(TypedDict, total=False):
+    """What moves between the graph's nodes."""
+
+    messages: list[BaseMessage]
+    steps: int
+    action: dict[str, Any] | None
+    reply: str | None
+    tools_used: list[str]
+    completion: Completion | None
+    model: str | None
+    conversation_id: str | None
+
+
+@dataclass(frozen=True)
+class AssistantReply:
+    """The answer and what it cost."""
+
+    reply: str
+    conversation_id: str
+    model: str
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    attempts: list[dict[str, Any]] = field(default_factory=list)
+    tools_used: list[str] = field(default_factory=list)
+
+
+JSON_CONTRACT = (
+    "Answer with JSON only, no prose and no code fences. Either "
+    '{"reply": "<your answer>"} when you can answer, or '
+    '{"action": "<tool name>", "args": {...}} when you need a tool. '
+    "After a tool result, decide again; do not invent tool results."
+)
+
+
+def parse_decision(text: str) -> dict[str, Any] | None:
+    """Extract the JSON object from a model answer, tolerating fences and prose."""
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`")
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:]
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        parsed = json.loads(cleaned[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def to_langchain(role: str, content: str) -> BaseMessage:
+    """Convert a stored message to the LangChain message type for its role."""
+    if role == "assistant":
+        return AIMessage(content=content)
+    if role == "system":
+        return SystemMessage(content=content)
+    return HumanMessage(content=content)
+
+
+class Assistant:
+    """Base class holding the graph, prompts and conversation plumbing."""
+
+    name = "chat"
+    description = "A general assistant."
+    tool_names: tuple[str, ...] = ()
+    instructions = "You are a helpful local desktop assistant. Be concise."
+
+    def __init__(
+        self,
+        gateway: Gateway,
+        services: Services,
+        settings_provider: Callable[[], Settings] | None = None,
+    ) -> None:
+        """Bind the assistant to the gateway and services and compile its graph."""
+        self._gateway = gateway
+        self._services = services
+        self._settings = settings_provider or (
+            lambda: Settings(data_dir=services.storage.db.path.parent)
+        )
+        self._graph = self._build_graph()
+
+    def reply(
+        self,
+        message: str,
+        *,
+        conversation_id: str | None = None,
+        model: str | None = None,
+    ) -> AssistantReply:
+        """Answer one message, persisting the conversation and remembering context."""
+        conversation = (
+            self._services.conversations.get(conversation_id)
+            if conversation_id
+            else self._services.conversations.create(title=message[:60])
+        )
+        history = [
+            to_langchain(stored.role, stored.content)
+            for stored in self._services.conversations.messages(conversation.id, limit=30)
+        ]
+        self._services.conversations.add_message(conversation.id, role="user", content=message)
+        state: AgentState = {
+            "messages": [*history, HumanMessage(content=message)],
+            "steps": 0,
+            "action": None,
+            "reply": None,
+            "tools_used": [],
+            "model": model,
+            "conversation_id": conversation.id,
+        }
+        final = self._graph.invoke(state)
+        completion: Completion | None = final.get("completion")
+        answer = final.get("reply") or (completion.text if completion else "")
+        self._services.conversations.add_message(conversation.id, role="assistant", content=answer)
+        return AssistantReply(
+            reply=answer,
+            conversation_id=conversation.id,
+            model=completion.model if completion else "",
+            tokens_in=completion.tokens_in if completion else 0,
+            tokens_out=completion.tokens_out if completion else 0,
+            cost_usd=completion.cost_usd if completion else 0.0,
+            attempts=[attempt.to_dict() for attempt in completion.attempts] if completion else [],
+            tools_used=list(final.get("tools_used") or []),
+        )
+
+    def system_prompt(self) -> str:
+        """Build the system prompt, including tools and recent memories."""
+        parts = [self.instructions]
+        catalogue = tool_registry.catalogue(self.tool_names)
+        if catalogue:
+            parts.append("Tools available:\n" + json.dumps(catalogue, sort_keys=True))
+            parts.append(JSON_CONTRACT)
+        else:
+            parts.append("Answer plainly; you have no tools.")
+        memories = self._services.memories.recall(limit=10)
+        if memories:
+            remembered = "\n".join(f"- {memory.content}" for memory in memories)
+            parts.append("Things the user asked you to remember:\n" + remembered)
+        return "\n\n".join(parts)
+
+    def _build_graph(self) -> Any:
+        graph = StateGraph(AgentState)
+        graph.add_node("think", self._think)
+        graph.add_node("act", self._act)
+        graph.add_node("respond", self._respond)
+        graph.set_entry_point("think")
+        graph.add_conditional_edges(
+            "think",
+            self._route,
+            {"act": "act", "respond": "respond", "done": END},
+        )
+        graph.add_edge("act", "think")
+        graph.add_edge("respond", END)
+        return graph.compile()
+
+    def _route(self, state: AgentState) -> str:
+        if state.get("action"):
+            return "act"
+        if state.get("reply") is not None:
+            return "done"
+        if state.get("steps", 0) >= self._settings().llm_max_steps:
+            return "respond"
+        return "done"
+
+    def _think(self, state: AgentState) -> AgentState:
+        completion = self._gateway.chat(
+            [SystemMessage(content=self.system_prompt()), *state["messages"]],
+            model=state.get("model"),
+            conversation_id=state.get("conversation_id"),
+            assistant=self.name,
+        )
+        decision = parse_decision(completion.text)
+        action = decision.get("action") if decision else None
+        if isinstance(action, str) and action in self.tool_names:
+            return {
+                "action": {"name": action, "args": decision.get("args") or {}},
+                "completion": completion,
+            }
+        reply = None
+        if decision and isinstance(decision.get("reply"), str):
+            reply = decision["reply"]
+        return {"reply": reply or completion.text, "completion": completion}
+
+    def _act(self, state: AgentState) -> AgentState:
+        action = state.get("action") or {}
+        name = str(action.get("name", ""))
+        result = tool_registry.execute(self._services, name, action.get("args"))
+        completion = state.get("completion")
+        observation = HumanMessage(
+            content=f"Tool result for {name}: {tool_registry.describe_result(result)}"
+        )
+        messages = list(state["messages"])
+        if completion is not None:
+            messages.append(AIMessage(content=completion.text))
+        messages.append(observation)
+        return {
+            "messages": messages,
+            "steps": state.get("steps", 0) + 1,
+            "action": None,
+            "tools_used": [*state.get("tools_used", []), name],
+        }
+
+    def _respond(self, state: AgentState) -> AgentState:
+        completion = self._gateway.chat(
+            [
+                SystemMessage(
+                    content=self.system_prompt()
+                    + "\n\nYou have used your tool steps. Answer now from what you know."
+                ),
+                *state["messages"],
+            ],
+            model=state.get("model"),
+            conversation_id=state.get("conversation_id"),
+            assistant=self.name,
+        )
+        return {"reply": completion.text, "completion": completion}
+
+
+class ChatAssistant(Assistant):
+    """General conversation with no side effects."""
+
+    name = "chat"
+    description = "A general assistant for questions and drafting."
+    instructions = (
+        "You are a local desktop assistant. Answer questions clearly and briefly. "
+        "You cannot change the user's data."
+    )
+
+
+class PersonalAssistant(Assistant):
+    """Remembers preferences and facts the user asks it to keep."""
+
+    name = "personal"
+    description = "Remembers preferences and facts, and recalls them later."
+    tool_names = ("remember", "recall")
+    instructions = (
+        "You are the user's personal assistant. Remember what they ask you to remember, "
+        "and use memories when they are relevant. Keep answers short unless asked for detail."
+    )
+
+
+class CalendarAssistant(Assistant):
+    """Reads and changes the calendar through the calendar service."""
+
+    name = "calendar"
+    description = "Answers about the calendar and creates, moves or cancels events."
+    tool_names = ("list_events", "create_event", "move_event", "cancel_event", "remember", "recall")
+    instructions = (
+        "You are the user's calendar assistant. Resolve relative dates against the current "
+        "time in the user's time zone, ask only when an event is genuinely ambiguous, and "
+        "never schedule on days the user asked you to keep free."
+    )
+
+
+class TaskAssistant(Assistant):
+    """Reads and changes tasks through the task service."""
+
+    name = "task"
+    description = "Answers about tasks and creates or completes them."
+    tool_names = ("list_tasks", "create_task", "complete_task", "remember", "recall")
+    instructions = (
+        "You are the user's task assistant. Keep task titles short and concrete, and "
+        "confirm what you changed."
+    )
+
+
+def build_assistants(
+    gateway: Gateway,
+    services: Services,
+    settings_provider: Callable[[], Settings] | None = None,
+) -> dict[str, Assistant]:
+    """Return every built-in assistant by name."""
+    built = (
+        ChatAssistant(gateway, services, settings_provider),
+        PersonalAssistant(gateway, services, settings_provider),
+        CalendarAssistant(gateway, services, settings_provider),
+        TaskAssistant(gateway, services, settings_provider),
+    )
+    return {assistant.name: assistant for assistant in built}
+
+
+def catalogue() -> list[dict[str, Any]]:
+    """Describe the built-in assistants for the API."""
+    return [
+        {"name": "chat", "description": ChatAssistant.description},
+        {"name": "personal", "description": PersonalAssistant.description},
+        {"name": "calendar", "description": CalendarAssistant.description},
+        {"name": "task", "description": TaskAssistant.description},
+    ]
+
+
+__all__ = [
+    "Assistant",
+    "AssistantReply",
+    "CalendarAssistant",
+    "ChatAssistant",
+    "PersonalAssistant",
+    "TaskAssistant",
+    "build_assistants",
+    "catalogue",
+    "parse_decision",
+    "to_langchain",
+]

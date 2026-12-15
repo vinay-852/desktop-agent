@@ -10,8 +10,10 @@ from pathlib import Path
 
 from desktop_assistant.config import Settings
 from desktop_assistant.services.calendar import CalendarService
+from desktop_assistant.services.conversations import ConversationService
 from desktop_assistant.services.files import FileService
 from desktop_assistant.services.hooks import EventBus
+from desktop_assistant.services.memories import MemoryService
 from desktop_assistant.services.notes import NoteService
 from desktop_assistant.services.tasks import TaskService
 from desktop_assistant.storage import Storage
@@ -28,6 +30,8 @@ class Services:
         self.tasks = TaskService(storage, self.bus)
         self.notes = NoteService(storage, self.bus)
         self.calendar = CalendarService(storage, self.bus)
+        self.conversations = ConversationService(storage, self.bus)
+        self.memories = MemoryService(storage, self.bus)
         self.files = FileService(settings.workspaces)
 
     @classmethod
@@ -59,8 +63,10 @@ class Services:
 
 __all__ = [
     "CalendarService",
+    "ConversationService",
     "EventBus",
     "FileService",
+    "MemoryService",
     "NoteService",
     "Services",
     "TaskService",

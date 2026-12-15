@@ -42,6 +42,15 @@ class Settings:
     scheduler_interval_s: float = 30.0
     cache_ttl_s: int = 300
     stream_keepalive_s: float = 15.0
+    default_model: str = ""
+    model_fallbacks: list[str] = field(default_factory=list)
+    llm_retries: int = 2
+    llm_retry_base_s: float = 1.0
+    llm_timeout_s: float = 60.0
+    llm_fallback_on: list[str] = field(
+        default_factory=lambda: ["timeout", "rate_limit", "server_error", "auth", "connection"]
+    )
+    llm_max_steps: int = 4
 
     @classmethod
     def field_names(cls) -> frozenset[str]:

@@ -21,7 +21,7 @@ def test_db_status_reports_schema(capsys: pytest.CaptureFixture[str], data_dir: 
     Storage.open(data_dir).close()
     code, out, _ = _run(capsys, "db", "status", data_dir=data_dir)
     assert code == 0
-    assert "schema version: 4 (latest 4)" in out
+    assert "schema version: 5 (latest 5)" in out
     assert "core schema" in out and "full-text search" in out
 
 
@@ -30,7 +30,7 @@ def test_db_status_reports_pending_on_a_fresh_database(
 ) -> None:
     code, out, _ = _run(capsys, "db", "status", data_dir=data_dir)
     assert code == 0
-    assert "schema version: 0 (latest 4)" in out
+    assert "schema version: 0 (latest 5)" in out
     assert "core schema          pending" in out
     assert "full-text search     pending" in out
 
@@ -132,7 +132,7 @@ def test_doctor_reports_the_database(capsys: pytest.CaptureFixture[str], data_di
     code = main(["--data-dir", str(data_dir), "doctor"])
     out = capsys.readouterr().out
     assert code == 0
-    assert "database" in out and "schema 4" in out
+    assert "database" in out and "schema 5" in out
 
 
 def test_db_status_json_is_not_offered(capsys: pytest.CaptureFixture[str], data_dir: Path) -> None:

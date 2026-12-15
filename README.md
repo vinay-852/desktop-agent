@@ -3,12 +3,13 @@
 A local-first backend for a desktop assistant. Everything runs on your machine: configuration,
 logging, run traces, stored records and (from later milestones) model calls stay in a local data
 directory, and secrets are read from the environment only. This repository delivers milestones
-**M1 (foundation)**, **M2 (data layer)**, **M3 (service layer and local API)** and **M4 (concurrent
-work, streaming and background jobs)**: a stdlib-only Python package with layered configuration,
-structured logging, local observability, a SQLite data layer with history and search, a service
-layer, a loopback HTTP API with an offline explorer, and a durable job queue with workers,
-schedules, streaming and resumable uploads. The only socket it opens is its own loopback listener;
-nothing calls the internet.
+**M1 (foundation)**, **M2 (data layer)**, **M3 (service layer and local API)**, **M4 (concurrent
+work, streaming and background jobs)** and **M5 (LLM gateway and first agents)**: layered
+configuration, structured logging, local observability, a SQLite data layer with history and search,
+a service layer, a loopback HTTP API with an offline explorer, a durable job queue, and a model
+gateway with LangChain/LangGraph assistants. The runtime is standard library except for
+`langchain-core` and `langgraph`; the only network calls are to the model provider the user
+configures, from the gateway, and every key is read from the environment.
 
 ## Requirements
 
@@ -75,6 +76,13 @@ The config file is searched in this order, first match wins:
 | `scheduler_interval_s`         | `30.0`    | How often schedules are checked     |
 | `cache_ttl_s`                  | `300`     | Lifetime of a cached result         |
 | `stream_keepalive_s`           | `15.0`    | Keep-alive on a live stream         |
+| `default_model`                | `""`      | Model used unless a request names one |
+| `model_fallbacks`              | `[]`      | Order tried when a model fails      |
+| `llm_retries`                  | `2`       | Attempts per model before fallback  |
+| `llm_retry_base_s`             | `1.0`     | First retry wait, doubled each time |
+| `llm_timeout_s`                | `60.0`    | Timeout for one model call          |
+| `llm_fallback_on`              | `timeout, rate_limit, server_error, auth, connection` | Failures that trigger a fallback |
+| `llm_max_steps`                | `4`       | Think/act steps per assistant turn  |
 | `llm_model`                    | `""`      | Provider model name, from M5        |
 | `llm_base_url`                 | `""`      | Optional OpenAI-compatible base URL |
 
@@ -124,6 +132,41 @@ a named workspace (absolute paths, `..` and escaping symlinks are refused).
 
 Change hooks let local scripts react: set `hook_urls` to loopback endpoints and every task or
 calendar change is POSTed to them, with the last 50 delivery results visible at `/api/v1/hooks`.
+
+## Models and assistants
+
+Every model call goes through one gateway. Models are rows, so prices and providers change without
+a release; keys are environment-only (`DA_OPENAI_API_KEY`, `DA_GROQ_API_KEY`, ..., with
+`DA_LLM_API_KEY` as a fallback) and are never stored or returned.
+
+```bash
+desktop-assistant models add fast --provider openai --model-id gpt-4o-mini \
+    --input-price 0.15 --output-price 0.60
+desktop-assistant models default fast
+desktop-assistant models list          # prices and whether a key is configured
+desktop-assistant models costs         # calls, tokens and the total
+desktop-assistant chat "what is on my plate today?"
+```
+
+A call tries the requested or default model, retries transient failures with backoff, then falls
+back through `model_fallbacks`; an unusable model is skipped with a recorded reason, and when
+everything is exhausted the error lists every attempt. Changing the default is refused for a
+disabled or keyless model and needs confirmation when the new model is stronger or more than 1.5x
+the output price.
+
+Four assistants share the gateway: `chat` (no side effects), `personal` (remembers preferences),
+`calendar` (creates, moves and cancels events) and `task` (creates and completes tasks). They are
+LangGraph state machines: think, act through the M3 services, answer within `llm_max_steps`.
+Conversations and memories live in SQLite, so a restart resumes where the user left off.
+
+```bash
+curl -X POST -H "Authorization: Bearer $DA_API_TOKEN" -H 'Content-Type: application/json' \
+     -d '{"message": "move my 10am to Friday"}' \
+     http://127.0.0.1:8765/api/v1/assistants/calendar/messages
+```
+
+Every attempt — including failed and abandoned ones — is a row in the call log with tokens, cost and
+duration; `GET /api/v1/costs` sums them, `GET /api/v1/llm/calls` shows the detail.
 
 ## Background work
 
@@ -255,7 +298,7 @@ desktop-agent/
 ├── config/config.example.toml   # documented example configuration
 ├── docs/                        # milestone plans and ADRs
 ├── src/desktop_assistant/       # the package (config/, observability/, storage/,
-│                                # services/, api/, jobs/) + runtime.py
+│                                # services/, api/, jobs/, llm/, assistants/) + runtime.py
 ├── tests/                       # pytest suite, all against temporary data
 ├── .env.example                 # documented environment placeholders
 ├── pyproject.toml               # packaging, pytest and ruff configuration
@@ -280,7 +323,7 @@ data directory and a temporary database; no test touches real user data.
 | M2        | done        |
 | M3        | done        |
 | M4        | done        |
-| M5        | not started |
+| M5        | done        |
 | M6        | not started |
 | M7        | not started |
 | M8        | not started |
@@ -290,4 +333,6 @@ data directory and a temporary database; no test touches real user data.
 M1 covers configuration, logging, observability and the CLI. M2 covers SQLite storage, migrations,
 history, search and retention. M3 covers the service layer, the loopback API, auth, workspaces,
 idempotency, recurrence, limits, hooks and request traces. M4 covers the job queue, workers,
-schedules, streaming, resumable uploads, caching and job traces. Later milestones are not started.
+schedules, streaming, resumable uploads, caching and job traces. M5 covers the model registry, the
+gateway with retries, fallback and cost accounting, and the chat, personal, calendar and task
+assistants. Later milestones are not started.

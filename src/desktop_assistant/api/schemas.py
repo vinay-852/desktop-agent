@@ -14,10 +14,14 @@ from typing import Any
 from desktop_assistant.api.app import Request
 from desktop_assistant.api.errors import ApiError
 from desktop_assistant.jobs.models import Job, JobRun, Schedule, Upload
+from desktop_assistant.llm.calls import CallRecord
+from desktop_assistant.llm.registry import ModelRecord
 from desktop_assistant.services.calendar import CalendarConflict, CalendarOccurrence
 from desktop_assistant.storage.models import (
     ChangeRecord,
+    Conversation,
     Event,
+    Message,
     Note,
     SearchHit,
     Task,
@@ -149,6 +153,26 @@ def upload_json(upload: Upload) -> dict[str, Any]:
 def schedule_json(schedule: Schedule) -> dict[str, Any]:
     """Serialize one schedule."""
     return asdict(schedule)
+
+
+def model_json(model: ModelRecord, *, key_configured: bool) -> dict[str, Any]:
+    """Serialize a model; never includes a key, only whether one is configured."""
+    return {**asdict(model), "key_configured": key_configured}
+
+
+def call_json(call: CallRecord) -> dict[str, Any]:
+    """Serialize one model call attempt."""
+    return asdict(call)
+
+
+def conversation_json(conversation: Conversation) -> dict[str, Any]:
+    """Serialize a conversation."""
+    return asdict(conversation)
+
+
+def message_json(message: Message) -> dict[str, Any]:
+    """Serialize one conversation message."""
+    return asdict(message)
 
 
 def occurrence_json(occurrence: CalendarOccurrence) -> dict[str, Any]:

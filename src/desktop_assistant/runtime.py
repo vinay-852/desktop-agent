@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from desktop_assistant.assistants import build_assistants
 from desktop_assistant.config import Settings
 from desktop_assistant.jobs.cache import CacheStore
 from desktop_assistant.jobs.queue import JobQueue
@@ -18,6 +19,7 @@ from desktop_assistant.jobs.runner import JobRunner
 from desktop_assistant.jobs.scheduler import Scheduler
 from desktop_assistant.jobs.streams import EventHub
 from desktop_assistant.jobs.uploads import UploadService
+from desktop_assistant.llm import CallLog, Gateway, ModelRegistry
 from desktop_assistant.services import Services
 
 
@@ -49,6 +51,15 @@ class Runtime:
         )
         self.runner = JobRunner(self.queue, services, self.hub, recorder, settings_provider)
         self.scheduler = Scheduler(services.storage, self.queue, self.hub, settings_provider)
+        self.models = ModelRegistry(services.storage.db, settings_provider)
+        self.call_log = CallLog(services.storage.db)
+        self.gateway = Gateway(
+            self.models,
+            self.call_log,
+            settings_provider,
+            recorder=recorder,
+        )
+        self.assistants = build_assistants(self.gateway, services, settings_provider)
         services.bus.subscribe(self._on_change)
 
     @classmethod

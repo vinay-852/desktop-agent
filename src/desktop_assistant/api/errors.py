@@ -13,6 +13,12 @@ from desktop_assistant.errors import (
     StorageError,
     ValidationError,
 )
+from desktop_assistant.llm.gateway import (
+    GatewayExhaustedError,
+    LlmError,
+    ModelUnavailableError,
+    UnknownModelError,
+)
 
 
 class ApiError(Exception):
@@ -40,6 +46,19 @@ def from_exception(exc: Exception) -> ApiError:
     """Translate a domain error into the API error shape, never leaking internals."""
     if isinstance(exc, ApiError):
         return exc
+    if isinstance(exc, GatewayExhaustedError):
+        return ApiError(
+            502,
+            "llm_exhausted",
+            str(exc),
+            details={"attempts": [attempt.to_dict() for attempt in exc.attempts]},
+        )
+    if isinstance(exc, UnknownModelError):
+        return ApiError(400, "unknown_model", str(exc))
+    if isinstance(exc, ModelUnavailableError):
+        return ApiError(409, "model_unavailable", str(exc))
+    if isinstance(exc, LlmError):
+        return ApiError(502, "llm_error", str(exc))
     if isinstance(exc, MergeConflictError):
         return ApiError(
             409,

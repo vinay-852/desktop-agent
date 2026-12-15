@@ -13,9 +13,11 @@ from desktop_assistant.api.docs import EXPLORER_HTML
 from desktop_assistant.api.errors import ApiError
 from desktop_assistant.api.openapi import openapi_document
 from desktop_assistant.api.schemas import (
+    call_json,
     change_json,
     collection,
     conflict_json,
+    conversation_json,
     event_json,
     expected_version,
     hit_json,
@@ -23,6 +25,8 @@ from desktop_assistant.api.schemas import (
     job_json,
     job_run_json,
     json_body,
+    message_json,
+    model_json,
     note_json,
     occurrence_json,
     reject_unknown,
@@ -32,6 +36,7 @@ from desktop_assistant.api.schemas import (
     upload_json,
 )
 from desktop_assistant.api.versions import CURRENT, VERSIONS
+from desktop_assistant.assistants import catalogue as assistant_catalogue
 from desktop_assistant.config import Settings
 from desktop_assistant.errors import NotFoundError, ValidationError
 from desktop_assistant.jobs.handlers import compose_briefing
@@ -117,6 +122,20 @@ def build_router(services: Services, settings: Settings) -> Router:
     router.add("GET", "/api/v1/briefing", _briefing)
     router.add("GET", "/api/v1/cache", _cache_stats)
     router.add("DELETE", "/api/v1/cache", _cache_invalidate)
+
+    router.add("GET", "/api/v1/models", _list_models)
+    router.add("POST", "/api/v1/models", _add_model)
+    router.add("PATCH", "/api/v1/models/{name}", _update_model)
+    router.add("GET", "/api/v1/providers", _list_providers)
+    router.add("POST", "/api/v1/default-model", _set_default_model)
+    router.add("GET", "/api/v1/costs", _costs)
+    router.add("GET", "/api/v1/llm/calls", _llm_calls)
+    router.add("GET", "/api/v1/conversations", _list_conversations)
+    router.add("POST", "/api/v1/conversations", _create_conversation)
+    router.add("GET", "/api/v1/conversations/{conversation_id}", _get_conversation)
+    router.add("GET", "/api/v1/conversations/{conversation_id}/messages", _conversation_messages)
+    router.add("GET", "/api/v1/assistants", _list_assistants)
+    router.add("POST", "/api/v1/assistants/{assistant}/messages", _assistant_message)
     return router
 
 
@@ -717,3 +736,211 @@ def _cache_invalidate(request: Request, params: dict[str, str], app: Application
             400, "invalid_request", "pass namespace or key", details={"field": "namespace"}
         )
     return Response.json({"removed": runtime.cache.invalidate(namespace=namespace, key=key)})
+
+
+def _list_models(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    models = runtime.models.list()
+    return Response.json(
+        {
+            "items": [
+                model_json(model, key_configured=runtime.models.key_for(model) is not None)
+                for model in models
+            ],
+            "default": runtime.models.default(),
+            "fallbacks": list(app.settings.model_fallbacks),
+        }
+    )
+
+
+def _add_model(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(
+        body,
+        {
+            "name",
+            "provider",
+            "model_id",
+            "base_url",
+            "input_price",
+            "output_price",
+            "context_window",
+            "strength",
+            "enabled",
+        },
+    )
+    model = runtime.models.add(
+        name=str(body.get("name", "")),
+        provider=str(body.get("provider", "")),
+        model_id=str(body.get("model_id", "")),
+        base_url=str(body.get("base_url", "")),
+        input_price=float(body.get("input_price", 0.0)),
+        output_price=float(body.get("output_price", 0.0)),
+        context_window=int(body.get("context_window", 0)),
+        strength=int(body.get("strength", 3)),
+        enabled=bool(body.get("enabled", True)),
+    )
+    return Response.json(
+        model_json(model, key_configured=runtime.models.key_for(model) is not None), 201
+    )
+
+
+def _update_model(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(
+        body,
+        {
+            "provider",
+            "model_id",
+            "base_url",
+            "input_price",
+            "output_price",
+            "context_window",
+            "strength",
+            "enabled",
+        },
+    )
+    model = runtime.models.update(params["name"], **body)
+    return Response.json(
+        model_json(model, key_configured=runtime.models.key_for(model) is not None)
+    )
+
+
+def _list_providers(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json({"items": runtime.models.providers()})
+
+
+def _set_default_model(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"model", "confirm"})
+    name = str(body.get("model", "")).strip()
+    if not name:
+        raise ApiError(400, "invalid_request", "model is required", details={"field": "model"})
+    record = runtime.models.require(name)
+    if not record.enabled:
+        raise ApiError(409, "model_disabled", f"model {name!r} is disabled")
+    if runtime.models.key_for(record) is None:
+        raise ApiError(
+            409,
+            "model_unavailable",
+            f"model {name!r} has no API key configured",
+        )
+    current_name = runtime.models.default()
+    current = runtime.models.get(current_name) if current_name else None
+    warnings: list[str] = []
+    if current is not None and current.name != record.name:
+        if record.strength > current.strength:
+            warnings.append(
+                f"{record.name} is stronger than {current.name} "
+                f"({record.strength}/5 vs {current.strength}/5)"
+            )
+        if (
+            record.output_price > current.output_price
+            and record.output_price > current.output_price * 1.5
+        ):
+            warnings.append(
+                f"{record.name} is more expensive than {current.name} "
+                f"(${record.output_price}/M vs ${current.output_price}/M output)"
+            )
+    if warnings and not body.get("confirm"):
+        raise ApiError(
+            409,
+            "confirmation_required",
+            "confirm the change after reviewing the warnings",
+            details={"warnings": warnings, "model": record.name},
+        )
+    runtime.models.set_default(record.name)
+    return Response.json({"model": record.name, "warnings": warnings})
+
+
+def _costs(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json(
+        runtime.call_log.totals(since=request.query_one("since"), until=request.query_one("until"))
+    )
+
+
+def _llm_calls(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    calls = runtime.call_log.list(
+        limit=int_query(request, "limit", 50, 1, 200),
+        model=request.query_one("model"),
+        status=request.query_one("status"),
+    )
+    return Response.json(collection(calls, call_json))
+
+
+def _list_conversations(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    conversations = runtime.services.conversations.list(
+        limit=int_query(request, "limit", 50, 1, 200)
+    )
+    return Response.json(collection(conversations, conversation_json))
+
+
+def _create_conversation(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"title"})
+    conversation = runtime.services.conversations.create(title=body.get("title", ""))
+    return Response.json(conversation_json(conversation), 201)
+
+
+def _get_conversation(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    conversation = runtime.services.conversations.get(params["conversation_id"])
+    messages = runtime.services.conversations.messages(conversation.id)
+    return Response.json(
+        {
+            "conversation": conversation_json(conversation),
+            "messages": [message_json(message) for message in messages],
+        }
+    )
+
+
+def _conversation_messages(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    messages = runtime.services.conversations.messages(
+        params["conversation_id"], limit=int_query(request, "limit", 200, 1, 500)
+    )
+    return Response.json(collection(messages, message_json))
+
+
+def _list_assistants(request: Request, params: dict[str, str], app: Application) -> Response:
+    _runtime(app)
+    return Response.json({"items": assistant_catalogue()})
+
+
+def _assistant_message(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    assistant = runtime.assistants.get(params["assistant"])
+    if assistant is None:
+        raise NotFoundError("assistant", params["assistant"])
+    body = json_body(request)
+    reject_unknown(body, {"message", "conversation_id", "model"})
+    message = body.get("message")
+    if not isinstance(message, str) or not message.strip():
+        raise ApiError(400, "invalid_request", "message is required", details={"field": "message"})
+    reply = assistant.reply(
+        message,
+        conversation_id=body.get("conversation_id"),
+        model=body.get("model"),
+    )
+    return Response.json(
+        {
+            "reply": reply.reply,
+            "conversation_id": reply.conversation_id,
+            "model": reply.model,
+            "usage": {
+                "tokens_in": reply.tokens_in,
+                "tokens_out": reply.tokens_out,
+                "cost_usd": reply.cost_usd,
+            },
+            "attempts": reply.attempts,
+            "tools_used": reply.tools_used,
+        }
+    )

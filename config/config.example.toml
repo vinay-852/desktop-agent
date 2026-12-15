@@ -99,6 +99,29 @@ cache_ttl_s = 300
 # Seconds between keep-alive comments on a live progress stream.
 stream_keepalive_s = 15.0
 
+# Language models (used from milestone 5) -------------------------------------
+
+# The model every assistant uses unless the request names another one. Models
+# themselves live in the database and are managed through the API or the CLI.
+default_model = ""
+
+# Order in which other models are tried when the first choice keeps failing.
+model_fallbacks = []
+
+# Attempts per model before moving to the next one, and the first wait between
+# attempts (doubled each time, capped by the model timeout).
+llm_retries = 2
+llm_retry_base_s = 1.0
+
+# How long one model call may take before it counts as a timeout.
+llm_timeout_s = 60.0
+
+# Failure kinds that trigger a fallback to the next model.
+llm_fallback_on = ["timeout", "rate_limit", "server_error", "auth", "connection"]
+
+# How many think/act steps an assistant may take before it must answer.
+llm_max_steps = 4
+
 # api_token is deliberately NOT a file setting: it is env-only (DA_API_TOKEN).
 # llm_api_key is deliberately NOT a file setting: it is env-only (DA_LLM_API_KEY).
 # data_dir is deliberately NOT a file setting: choose it with DA_DATA_DIR or --data-dir.

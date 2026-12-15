@@ -468,6 +468,68 @@ def openapi_document() -> dict[str, Any]:
                 "responses": _responses(),
             }
         },
+        "/api/v1/models": {
+            "get": {"summary": "Models, prices and the current default", "responses": _responses()},
+            "post": {"summary": "Register a model", "responses": _responses("201")},
+        },
+        "/api/v1/models/{name}": {
+            "patch": {
+                "summary": "Change a model's price, strength or enabled flag",
+                "parameters": [_path_param("name")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/providers": {
+            "get": {"summary": "Providers and whether their key is set", "responses": _responses()}
+        },
+        "/api/v1/default-model": {
+            "post": {
+                "summary": "Choose the default model; confirm when warned",
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/costs": {
+            "get": {
+                "summary": "Spend so far, overall and per model",
+                "parameters": [_query_param("since"), _query_param("until")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/llm/calls": {
+            "get": {
+                "summary": "Recent model attempts with tokens and cost",
+                "parameters": [_query_param("limit"), _query_param("model")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/conversations": {
+            "get": {"summary": "List conversations", "responses": _responses()},
+            "post": {"summary": "Start a conversation", "responses": _responses("201")},
+        },
+        "/api/v1/conversations/{conversation_id}": {
+            "get": {
+                "summary": "One conversation with its messages",
+                "parameters": [_path_param("conversation_id")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/conversations/{conversation_id}/messages": {
+            "get": {
+                "summary": "Messages in a conversation",
+                "parameters": [_path_param("conversation_id")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/assistants": {
+            "get": {"summary": "The built-in assistants", "responses": _responses()}
+        },
+        "/api/v1/assistants/{assistant}/messages": {
+            "post": {
+                "summary": "Send one message to an assistant",
+                "parameters": [_path_param("assistant")],
+                "responses": _responses(),
+            }
+        },
         "/api/v1/cache": {
             "get": {"summary": "Cache entry counts", "responses": _responses()},
             "delete": {

@@ -145,7 +145,53 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_db_commands(commands, global_flags)
     _add_api_commands(commands, global_flags)
     _add_jobs_commands(commands, global_flags)
+    _add_models_commands(commands, global_flags)
     return parser
+
+
+def _add_models_commands(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    global_flags: argparse.ArgumentParser,
+) -> None:
+    """Register the ``models`` group and the ``chat`` command."""
+    models = commands.add_parser(
+        "models",
+        parents=[global_flags],
+        help="manage the models the assistant may call",
+    )
+    model_commands = models.add_subparsers(dest="models_command", metavar="command", required=True)
+    model_commands.add_parser(
+        "list", parents=[global_flags], help="list models, prices and the default"
+    )
+    add = model_commands.add_parser("add", parents=[global_flags], help="register a model")
+    add.add_argument("name")
+    add.add_argument("--provider", required=True)
+    add.add_argument("--model-id", required=True)
+    add.add_argument("--base-url", default="")
+    add.add_argument("--input-price", type=float, default=0.0)
+    add.add_argument("--output-price", type=float, default=0.0)
+    add.add_argument("--context-window", type=int, default=0)
+    add.add_argument("--strength", type=int, default=3)
+    add.add_argument("--disabled", action="store_true")
+    default = model_commands.add_parser(
+        "default", parents=[global_flags], help="choose the default model"
+    )
+    default.add_argument("name")
+    default.add_argument("--yes", action="store_true", help="accept warnings")
+    model_commands.add_parser("providers", parents=[global_flags], help="providers and key status")
+    costs = model_commands.add_parser(
+        "costs", parents=[global_flags], help="total spend and per-model breakdown"
+    )
+    costs.add_argument("--since", help="ISO-8601 start of the window")
+    chat = commands.add_parser(
+        "chat",
+        parents=[global_flags],
+        help="send one message through an assistant",
+    )
+    chat.add_argument("message")
+    chat.add_argument("--assistant", default="chat")
+    chat.add_argument("--conversation")
+    chat.add_argument("--model")
 
 
 def _add_jobs_commands(
@@ -328,6 +374,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _cmd_api(manager, args)
     if args.command == "jobs":
         return _cmd_jobs(manager, args)
+    if args.command == "models":
+        return _cmd_models(manager, args)
+    if args.command == "chat":
+        return _cmd_chat(manager, args)
     if args.command == "db":
         return _cmd_db(manager, args)
     if args.config_command == "show":
@@ -934,3 +984,89 @@ def _jobs_run(manager: SettingsManager, *, with_scheduler: bool) -> int:
         runtime.close()
         recorder.close()
     return 0
+
+
+def _cmd_models(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """List, add and choose models, or show what has been spent."""
+    runtime = Runtime.open(manager.data_dir, lambda: manager.settings)
+    try:
+        command = args.models_command
+        if command == "list":
+            default = runtime.models.default()
+            for model in runtime.models.list():
+                marker = "*" if model.name == default else " "
+                key = "key" if runtime.models.key_for(model) is not None else "no key"
+                print(
+                    f"{marker} {model.name:<20} {model.provider:<10} {model.model_id:<24} "
+                    f"in ${model.input_price:.2f}/M out ${model.output_price:.2f}/M "
+                    f"strength {model.strength}/5 {key}"
+                )
+            return 0
+        if command == "add":
+            model = runtime.models.add(
+                name=args.name,
+                provider=args.provider,
+                model_id=args.model_id,
+                base_url=args.base_url,
+                input_price=args.input_price,
+                output_price=args.output_price,
+                context_window=args.context_window,
+                strength=args.strength,
+                enabled=not args.disabled,
+            )
+            print(f"added {model.name} ({model.provider}/{model.model_id})")
+            return 0
+        if command == "default":
+            record = runtime.models.require(args.name)
+            if not record.enabled:
+                raise ConfigError([f"model {record.name!r} is disabled"])
+            if runtime.models.key_for(record) is None:
+                raise ConfigError([f"model {record.name!r} has no API key configured"])
+            current = runtime.models.get(runtime.models.default())
+            warnings: list[str] = []
+            if current is not None and current.name != record.name:
+                if record.strength > current.strength:
+                    warnings.append(f"stronger than {current.name}")
+                if record.output_price > current.output_price * 1.5:
+                    warnings.append(f"more expensive than {current.name}")
+            if warnings and not args.yes:
+                raise ConfigError([*warnings, "pass --yes to accept the change"])
+            runtime.models.set_default(record.name)
+            print(f"default model: {record.name}")
+            return 0
+        if command == "providers":
+            for provider in runtime.models.providers():
+                key = "key set" if provider["key_configured"] else "no key"
+                print(
+                    f"{provider['provider']:<12} {key:<9} {provider['key_variable']:<28} "
+                    f"{', '.join(provider['models']) or '-'}"
+                )
+            return 0
+        totals = runtime.call_log.totals(since=args.since)
+        print(f"calls: {totals['calls']} ({totals['failed']} failed)")
+        print(f"tokens: {totals['tokens_in']} in, {totals['tokens_out']} out")
+        print(f"total: ${totals['cost_usd']:.6f}")
+        for row in totals["by_model"]:
+            print(f"  {row['model']:<24} ${row['cost_usd']:.6f} ({row['calls']} calls)")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_chat(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """Send one message through an assistant and print the answer and cost."""
+    runtime = Runtime.open(manager.data_dir, lambda: manager.settings)
+    try:
+        assistant = runtime.assistants.get(args.assistant)
+        if assistant is None:
+            raise ConfigError([f"unknown assistant {args.assistant!r}"])
+        reply = assistant.reply(args.message, conversation_id=args.conversation, model=args.model)
+        print(reply.reply)
+        print(
+            f"\n[{reply.model} | {reply.tokens_in} in, {reply.tokens_out} out | "
+            f"${reply.cost_usd:.6f} | conversation {reply.conversation_id}]",
+            file=sys.stderr,
+        )
+        return 0
+    finally:
+        runtime.close()
