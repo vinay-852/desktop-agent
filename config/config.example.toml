@@ -54,5 +54,27 @@ llm_model = ""
 # Optional OpenAI-compatible base URL. Empty means "use the provider default".
 llm_base_url = ""
 
+# Local API (used from milestone 3) -------------------------------------------
+
+# Loopback only: the assistant refuses to listen on a network interface.
+api_host = "127.0.0.1"
+api_port = 8765
+
+# Requests per minute per token. 0 is rejected; use a large number for scripts.
+rate_limit_per_minute = 600
+
+# Largest request body accepted, in bytes (1 MiB).
+max_request_bytes = 1048576
+
+# Folders the assistant may touch. Every file operation is confined to these.
+# The default when this table is absent is a "workspace" folder inside the data
+# directory. Paths may be absolute or start with ~.
+[workspaces]
+# work = "~/Documents/work"
+
+# Local scripts to notify when tasks or events change. Loopback HTTP only.
+hook_urls = []
+
+# api_token is deliberately NOT a file setting: it is env-only (DA_API_TOKEN).
 # llm_api_key is deliberately NOT a file setting: it is env-only (DA_LLM_API_KEY).
 # data_dir is deliberately NOT a file setting: choose it with DA_DATA_DIR or --data-dir.

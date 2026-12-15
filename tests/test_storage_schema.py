@@ -15,14 +15,14 @@ from desktop_assistant.storage.migrations import LATEST_VERSION, MIGRATIONS
 
 def test_migrations_apply_in_order_and_record_checksums(storage: Storage) -> None:
     status = storage.schema_status()
-    assert [entry.version for entry in status] == [1, 2]
+    assert [entry.version for entry in status] == [1, 2, 3]
     assert not any(entry.pending for entry in status)
     rows = (
         storage.db.connection()
         .execute("SELECT version, checksum FROM schema_migrations ORDER BY version")
         .fetchall()
     )
-    assert [row["version"] for row in rows] == [1, 2]
+    assert [row["version"] for row in rows] == [1, 2, 3]
     assert [row["checksum"] for row in rows] == [migration.checksum for migration in MIGRATIONS]
 
 
@@ -60,7 +60,7 @@ def test_wal_foreign_keys_and_file_permissions(data_dir: Path) -> None:
 def test_downgrade_to_zero_then_migrate_again(data_dir: Path) -> None:
     with Storage.open(data_dir) as storage:
         undone = storage.downgrade(0)
-        assert [migration.version for migration in undone] == [2, 1]
+        assert [migration.version for migration in undone] == [3, 2, 1]
         assert all(entry.pending for entry in storage.schema_status())
         names = {
             row[0]
@@ -69,7 +69,7 @@ def test_downgrade_to_zero_then_migrate_again(data_dir: Path) -> None:
             )
         }
         assert "notes" not in names and "notes_fts" not in names
-        assert [migration.version for migration in storage.migrate()] == [1, 2]
+        assert [migration.version for migration in storage.migrate()] == [1, 2, 3]
         assert not any(entry.pending for entry in storage.schema_status())
 
 
@@ -133,7 +133,7 @@ def test_database_requires_migration_to_be_called(data_dir: Path) -> None:
     try:
         with pytest.raises(sqlite3.OperationalError):
             db.connection().execute("SELECT * FROM notes").fetchall()
-        assert [migration.version for migration in db.migrate()] == [1, 2]
+        assert [migration.version for migration in db.migrate()] == [1, 2, 3]
         assert db.connection().execute("SELECT * FROM notes").fetchall() == []
     finally:
         db.close()

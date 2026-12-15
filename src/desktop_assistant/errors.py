@@ -72,3 +72,26 @@ class MergeConflictError(StorageError):
 
 class SchemaError(StorageError):
     """The database schema is missing, ahead of the code, or was altered by hand."""
+
+
+class ValidationError(AssistantError):
+    """A caller supplied a value the application rules do not accept."""
+
+    def __init__(self, message: str, *, field: str | None = None) -> None:
+        """Keep the offending field name when there is one."""
+        self.field = field
+        super().__init__(f"{field}: {message}" if field else message)
+
+
+class AccessError(AssistantError):
+    """An operation tried to leave the folder the user allowed."""
+
+
+class WorkspaceNotFoundError(NotFoundError):
+    """The named workspace is not one the user configured."""
+
+    def __init__(self, name: str) -> None:
+        """Name the workspace that is not configured."""
+        self.entity = "workspace"
+        self.entity_id = name
+        AssistantError.__init__(self, f"workspace {name!r} is not configured")

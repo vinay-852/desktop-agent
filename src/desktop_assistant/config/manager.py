@@ -49,6 +49,7 @@ class ReloadResult:
 _NOT_FILE_SETTING_HINTS: dict[str, str] = {
     "data_dir": "choose it with DA_DATA_DIR or --data-dir",
     "llm_api_key": "secrets are read from the environment only (DA_LLM_API_KEY)",
+    "api_token": "secrets are read from the environment only (DA_API_TOKEN)",
 }
 
 
@@ -187,6 +188,9 @@ class SettingsManager:
             problems.extend(exc.problems)
         if problems:
             raise ConfigError(problems)
+        # A default workspace inside the data directory means file access works out of
+        # the box without granting the assistant anything outside its own folder.
+        validated.setdefault("workspaces", {"workspace": str(Path(data_dir) / "workspace")})
         return Settings(**validated)
 
     @staticmethod

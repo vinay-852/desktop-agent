@@ -7,6 +7,7 @@ import math
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from desktop_assistant.errors import ConfigError
 
@@ -14,6 +15,7 @@ LOG_LEVELS: tuple[str, ...] = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 LOG_FORMATS: tuple[str, ...] = ("text", "json")
 TRUE_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 FALSE_VALUES: frozenset[str] = frozenset({"0", "false", "no", "off"})
+LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost"})
 
 Validator = Callable[[Any], Any]
 
@@ -90,6 +92,60 @@ def _path(value: Any) -> str | Path:
     raise ValueError(f"expected a filesystem path; got {type(value).__name__}")
 
 
+def _loopback_host(value: Any) -> str:
+    host = str(value).strip()
+    if host not in LOOPBACK_HOSTS:
+        raise ValueError(
+            "must be a loopback address (127.0.0.1, ::1 or localhost); "
+            f"got {host!r} - a local tool must not listen on the network"
+        )
+    return host
+
+
+def _port(value: Any) -> int:
+    port = _integer_at_least(1)(value)
+    if port > 65535:
+        raise ValueError(f"expected a port between 1 and 65535; got {port}")
+    return port
+
+
+def _workspaces(value: Any) -> dict[str, str]:
+    if isinstance(value, str):
+        value = {
+            item.partition("=")[0].strip(): item.partition("=")[2].strip()
+            for item in value.split(",")
+            if "=" in item
+        }
+    if not isinstance(value, Mapping):
+        raise ValueError("expected a table of workspace names to folder paths")
+    workspaces: dict[str, str] = {}
+    for name, path in value.items():
+        clean_name, clean_path = str(name).strip(), str(path).strip()
+        if not clean_name or not clean_path:
+            raise ValueError("every workspace needs a name and a folder path")
+        workspaces[clean_name] = clean_path
+    if not workspaces:
+        raise ValueError("expected at least one workspace, for example work = '/home/me/work'")
+    return workspaces
+
+
+def _hook_urls(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = [item.strip() for item in value.split(",") if item.strip()]
+    if isinstance(value, tuple):
+        value = list(value)
+    if not isinstance(value, list):
+        raise ValueError("expected a list of local hook URLs")
+    urls: list[str] = []
+    for raw in value:
+        url = str(raw).strip()
+        parsed = urlparse(url)
+        if parsed.scheme != "http" or parsed.hostname not in LOOPBACK_HOSTS:
+            raise ValueError(f"hook URL must be http on the loopback interface; got {url!r}")
+        urls.append(url)
+    return urls
+
+
 VALIDATORS: dict[str, Validator] = {
     "data_dir": _path,
     "log_level": _choice(LOG_LEVELS, uppercase=True),
@@ -104,6 +160,13 @@ VALIDATORS: dict[str, Validator] = {
     "llm_api_key": _secret,
     "llm_model": _text,
     "llm_base_url": _text,
+    "api_host": _loopback_host,
+    "api_port": _port,
+    "api_token": _secret,
+    "workspaces": _workspaces,
+    "rate_limit_per_minute": _integer_at_least(1),
+    "max_request_bytes": _integer_at_least(1024),
+    "hook_urls": _hook_urls,
 }
 
 

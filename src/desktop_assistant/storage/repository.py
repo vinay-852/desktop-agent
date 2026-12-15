@@ -62,6 +62,7 @@ class TableSpec:
     required: frozenset[str] = frozenset()
     defaults: dict[str, Any] = dataclass_field(default_factory=dict)
     json_fields: frozenset[str] = frozenset()
+    bool_fields: frozenset[str] = frozenset()
     children: tuple[ChildSpec, ...] = ()
     searchable: bool = False
 
@@ -85,7 +86,18 @@ class Repository:
         """The name used for this kind of record in history rows."""
         return self.spec.entity_type
 
-    def create(self, *, actor: str | None = None, run_id: str | None = None, **fields: Any) -> Any:
+    def new_id(self) -> str:
+        """Return a fresh identifier for this kind of record."""
+        return f"{self.spec.prefix}_{uuid4().hex[:16]}"
+
+    def create(
+        self,
+        *,
+        entity_id: str | None = None,
+        actor: str | None = None,
+        run_id: str | None = None,
+        **fields: Any,
+    ) -> Any:
         """Insert a record, record its creation in history and return it."""
         self._check_fields(fields)
         missing = self.spec.required - fields.keys()
@@ -93,7 +105,7 @@ class Repository:
             raise ValueError(f"{self.entity_type} needs {', '.join(sorted(missing))}")
         now = utc_now_iso()
         row: dict[str, Any] = {
-            "id": f"{self.spec.prefix}_{uuid4().hex[:16]}",
+            "id": entity_id or self.new_id(),
             "created_at": now,
             "updated_at": now,
             "deleted_at": None,
@@ -430,6 +442,8 @@ class Repository:
         values = dict(row)
         for name in self.spec.json_fields:
             values[name] = self._decode(values.get(name))
+        for name in self.spec.bool_fields:
+            values[name] = bool(values.get(name))
         return self.spec.model(**values)
 
     def _encode(self, name: str, value: Any) -> Any:
@@ -448,6 +462,8 @@ class Repository:
         snapshot_row = dict(row)
         for name in self.spec.json_fields:
             snapshot_row[name] = self._decode(snapshot_row.get(name))
+        for name in self.spec.bool_fields:
+            snapshot_row[name] = bool(snapshot_row.get(name))
         return snapshot_row
 
     def _snapshot_of(self, child: ChildSpec, row: dict[str, Any]) -> dict[str, Any]:
@@ -500,9 +516,22 @@ class EventRepository(Repository):
         entity_type="event",
         prefix="evt",
         model=Event,
-        fields=("project_id", "title", "starts_at", "ends_at", "location", "details"),
+        fields=(
+            "project_id",
+            "title",
+            "starts_at",
+            "ends_at",
+            "location",
+            "details",
+            "series_id",
+            "recurrence_rule",
+            "original_start",
+            "cancelled",
+        ),
         required=frozenset({"title", "starts_at"}),
-        defaults={"location": "", "details": ""},
+        defaults={"location": "", "details": "", "cancelled": False},
+        json_fields=frozenset({"recurrence_rule"}),
+        bool_fields=frozenset({"cancelled"}),
     )
 
 

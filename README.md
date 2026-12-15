@@ -3,9 +3,10 @@
 A local-first backend for a desktop assistant. Everything runs on your machine: configuration,
 logging, run traces, stored records and (from later milestones) model calls stay in a local data
 directory, and secrets are read from the environment only. This repository delivers milestones
-**M1 (foundation)** and **M2 (data layer)**: a stdlib-only Python package with layered
-configuration, structured logging, local observability, a SQLite data layer with history and
-search, and a CLI. Nothing here performs **network activity** - no HTTP server, no LLM call.
+**M1 (foundation)**, **M2 (data layer)** and **M3 (service layer and local API)**: a stdlib-only
+Python package with layered configuration, structured logging, local observability, a SQLite data
+layer with history and search, a service layer, and a loopback HTTP API with an offline explorer.
+The only socket it opens is its own loopback listener; nothing calls the internet.
 
 ## Requirements
 
@@ -21,6 +22,8 @@ uv run desktop-assistant config show # print the resolved configuration
 uv run desktop-assistant demo        # write one local run trace to the data directory
 uv run desktop-assistant db status   # show the schema version and migrations
 uv run desktop-assistant db migrate  # apply pending schema migrations
+export DA_API_TOKEN="$(uv run desktop-assistant api token)"
+uv run desktop-assistant api serve   # local API + explorer at http://127.0.0.1:8765/
 uv run pytest                        # run the test suite
 ```
 
@@ -55,13 +58,20 @@ The config file is searched in this order, first match wins:
 | `trash_retention_days`         | `30`      | Erase records deleted this long ago |
 | `history_retention_days`       | `365`     | Prune change history older than this |
 | `config_watch_interval_s`      | `2.0`     | Config re-read interval, seconds    |
+| `api_host`                     | `127.0.0.1` | Loopback name only                |
+| `api_port`                     | `8765`    | Local API port                      |
+| `rate_limit_per_minute`        | `600`     | Requests per minute per token       |
+| `max_request_bytes`            | `1048576` | Largest accepted request body       |
+| `workspaces`                   | `{workspace = <data_dir>/workspace}` | Folders the assistant may touch |
+| `hook_urls`                    | `[]`      | Loopback URLs told about changes    |
 | `llm_model`                    | `""`      | Provider model name, from M5        |
 | `llm_base_url`                 | `""`      | Optional OpenAI-compatible base URL |
 
 `log_level` accepts DEBUG, INFO, WARNING, ERROR or CRITICAL.
 
-Two values are deliberately not file settings: `llm_api_key` is environment-only
-(`DA_LLM_API_KEY`), and `data_dir` is chosen with `DA_DATA_DIR` or `--data-dir`. Validate a file
+Three values are deliberately not file settings: `llm_api_key` (`DA_LLM_API_KEY`) and
+`api_token` (`DA_API_TOKEN`) are environment-only secrets, and `data_dir` is chosen with
+`DA_DATA_DIR` or `--data-dir`. Validate a file
 with `uv run desktop-assistant config check` and see which one would be used with
 `config path`. `config/config.example.toml` documents every key.
 
@@ -82,6 +92,27 @@ All local state lives in one directory, created on first use with `0700` permiss
 
 Override it with `DA_DATA_DIR` or `--data-dir`. For a single run, `--set KEY=VALUE` overrides any
 setting without editing a file, for example `--set log_level=debug`.
+
+## Local API
+
+`desktop-assistant api serve` starts a single-user HTTP API on loopback, protected by one bearer
+token. It refuses to start without `DA_API_TOKEN` and refuses a non-loopback host. The full
+contract - auth, error envelope, limits, ETags, idempotency, versioning and endpoints - is in
+[`docs/API.md`](docs/API.md); the explorer at `/` can call every endpoint from the browser, and
+`/api/openapi.json` describes them for tools.
+
+```bash
+export DA_API_TOKEN="$(desktop-assistant api token)"
+desktop-assistant api serve
+curl -H "Authorization: Bearer $DA_API_TOKEN" http://127.0.0.1:8765/api/v1/health
+```
+
+Safety properties, all tested: loopback binding, Host allow-list, no CORS, constant-time token
+comparison, 600 requests/minute and 1 MiB bodies by default, and every file operation confined to
+a named workspace (absolute paths, `..` and escaping symlinks are refused).
+
+Change hooks let local scripts react: set `hook_urls` to loopback endpoints and every task or
+calendar change is POSTed to them, with the last 50 delivery results visible at `/api/v1/hooks`.
 
 ## Storage
 
@@ -186,7 +217,8 @@ environment cannot appear in a log line.
 desktop-agent/
 ├── config/config.example.toml   # documented example configuration
 ├── docs/                        # milestone plans and ADRs
-├── src/desktop_assistant/       # the package (config/, observability/, storage/)
+├── src/desktop_assistant/       # the package (config/, observability/, storage/,
+│                                # services/, api/)
 ├── tests/                       # pytest suite, all against temporary data
 ├── .env.example                 # documented environment placeholders
 ├── pyproject.toml               # packaging, pytest and ruff configuration
@@ -209,7 +241,7 @@ data directory and a temporary database; no test touches real user data.
 | --------- | ----------- |
 | M1        | done        |
 | M2        | done        |
-| M3        | not started |
+| M3        | done        |
 | M4        | not started |
 | M5        | not started |
 | M6        | not started |
@@ -219,4 +251,5 @@ data directory and a temporary database; no test touches real user data.
 | M10       | not started |
 
 M1 covers configuration, logging, observability and the CLI. M2 covers SQLite storage, migrations,
-history, search and retention. Later milestones are not started.
+history, search and retention. M3 covers the service layer, the loopback API, auth, workspaces,
+idempotency, recurrence, limits, hooks and request traces. Later milestones are not started.

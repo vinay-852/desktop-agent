@@ -288,6 +288,38 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE messages_fts",
         ),
     ),
+    Migration(
+        version=3,
+        name="recurrence and idempotency",
+        up=(
+            "ALTER TABLE events ADD COLUMN series_id TEXT",
+            "ALTER TABLE events ADD COLUMN recurrence_rule TEXT",
+            "ALTER TABLE events ADD COLUMN original_start TEXT",
+            "ALTER TABLE events ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0",
+            "CREATE INDEX idx_events_series ON events(series_id)",
+            """
+            CREATE TABLE idempotency_keys (
+                key TEXT PRIMARY KEY,
+                request_hash TEXT NOT NULL,
+                status INTEGER NOT NULL,
+                body TEXT NOT NULL,
+                headers TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_idempotency_expires ON idempotency_keys(expires_at)",
+        ),
+        down=(
+            "DROP INDEX idx_idempotency_expires",
+            "DROP TABLE idempotency_keys",
+            "DROP INDEX idx_events_series",
+            "ALTER TABLE events DROP COLUMN cancelled",
+            "ALTER TABLE events DROP COLUMN original_start",
+            "ALTER TABLE events DROP COLUMN recurrence_rule",
+            "ALTER TABLE events DROP COLUMN series_id",
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

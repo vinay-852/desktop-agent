@@ -58,6 +58,10 @@ class Event:
     updated_at: str
     deleted_at: str | None
     version: int
+    series_id: str | None = None
+    recurrence_rule: dict[str, Any] | None = None
+    original_start: str | None = None
+    cancelled: bool = False
 
 
 @dataclass(frozen=True, slots=True)

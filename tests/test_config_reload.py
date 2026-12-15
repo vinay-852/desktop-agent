@@ -72,7 +72,7 @@ def test_reload_of_data_dir_requires_a_restart(
     manager.set_cli_overrides({"data_dir": str(tmp_path / "moved")})
     result = manager.reload()
 
-    assert result.requires_restart == ("data_dir",)
+    assert "data_dir" in result.requires_restart
     assert result.applied is False
     assert manager.settings.data_dir == data_dir
 

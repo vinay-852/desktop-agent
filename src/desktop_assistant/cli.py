@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import platform
+import secrets
 import subprocess
 import sys
 import time
@@ -25,6 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from desktop_assistant import __version__
+from desktop_assistant.api.app import Application
+from desktop_assistant.api.routes import build_router
+from desktop_assistant.api.server import ApiServer
 from desktop_assistant.config import (
     ENV_PREFIX,
     RELOAD_SAFE,
@@ -44,6 +48,7 @@ from desktop_assistant.logging_setup import configure_logging, get_logger
 from desktop_assistant.observability import Recorder, configure_recorder, latest_run_id
 from desktop_assistant.observability.run import EVENTS_FILE, SUMMARY_FILE
 from desktop_assistant.paths import ensure_data_dir, logs_dir, observability_root, resolve_data_dir
+from desktop_assistant.services import Services
 from desktop_assistant.storage import Storage
 from desktop_assistant.storage.retention import RetentionPolicy
 
@@ -137,7 +142,37 @@ def _build_parser() -> argparse.ArgumentParser:
         help="write one local observability run trace",
     )
     _add_db_commands(commands, global_flags)
+    _add_api_commands(commands, global_flags)
     return parser
+
+
+def _add_api_commands(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    global_flags: argparse.ArgumentParser,
+) -> None:
+    """Register the ``api`` command group."""
+    api = commands.add_parser(
+        "api",
+        parents=[global_flags],
+        help="run and inspect the local HTTP API",
+    )
+    api_commands = api.add_subparsers(dest="api_command", metavar="command", required=True)
+    api_commands.add_parser(
+        "token",
+        parents=[global_flags],
+        help="print a fresh local API token to export as DA_API_TOKEN",
+    )
+    api_commands.add_parser(
+        "routes",
+        parents=[global_flags],
+        help="list the HTTP routes the API serves",
+    )
+    serve = api_commands.add_parser(
+        "serve",
+        parents=[global_flags],
+        help="serve the local API on loopback until Ctrl-C",
+    )
+    serve.add_argument("--port", type=int, metavar="PORT", help="override api_port")
 
 
 def _add_db_commands(
@@ -251,6 +286,8 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "demo":
         return _cmd_demo(config_file, overrides)
     manager = configure_settings_manager(config_file=config_file, cli_overrides=overrides)
+    if args.command == "api":
+        return _cmd_api(manager, args)
     if args.command == "db":
         return _cmd_db(manager, args)
     if args.config_command == "show":
@@ -307,9 +344,11 @@ def _print_problems(problems: Sequence[str]) -> None:
 
 
 def _text_value(value: Any) -> str:
-    """Render one setting for the aligned text view."""
+    """Render one setting for the aligned text view, without embedded spaces."""
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, separators=(",", ":"))
     if value == "":
         return '""'
     return str(value)
@@ -474,6 +513,80 @@ def _cmd_doctor(config_file: Path | None, overrides: Mapping[str, Any]) -> int:
         f"{counts['skipped']} skipped, {counts['fail']} failed"
     )
     return 1 if counts["fail"] else 0
+
+
+def _check_workspaces(manager: SettingsManager) -> list[tuple[str, str, str | None]]:
+    """Report each configured workspace and whether it is usable."""
+    checks: list[tuple[str, str, str | None]] = []
+    for name, raw_path in sorted(manager.settings.workspaces.items()):
+        root = Path(raw_path).expanduser()
+        if not root.exists():
+            checks.append(("note", f"workspace {name}", f"{root} does not exist yet"))
+        elif not os.access(root, os.W_OK):
+            checks.append(("fail", f"workspace {name}", f"{root} is not writable"))
+        else:
+            checks.append(("ok", f"workspace {name} {root}", None))
+    return checks
+
+
+def _cmd_api(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """Generate a token, list routes, or serve the local API."""
+    if args.api_command == "token":
+        print(secrets.token_urlsafe(32))
+        print("export DA_API_TOKEN=<the token above>", file=sys.stderr)
+        return 0
+    if args.api_command == "routes":
+        return _api_routes(manager)
+    return _api_serve(manager, args.port)
+
+
+def _api_routes(manager: SettingsManager) -> int:
+    """Print every route the API serves."""
+    with Services.open(manager.data_dir, manager.settings) as services:
+        router = build_router(services, manager.settings)
+        for method, path in router.routes():
+            print(f"{method:<7} {path}")
+    return 0
+
+
+def _api_serve(manager: SettingsManager, port: int | None) -> int:
+    """Serve the local API until Ctrl-C, on loopback only."""
+    settings = manager.settings
+    if not settings.api_token:
+        raise ConfigError(
+            [
+                "the API needs a token: run 'desktop-assistant api token', then "
+                "export DA_API_TOKEN=<token>"
+            ]
+        )
+    if port is not None and not 1 <= port <= 65535:
+        raise ConfigError([f"--port must be between 1 and 65535; got {port}"])
+    recorder = configure_recorder(
+        settings.data_dir,
+        enabled=settings.observability_enabled,
+        meta={"component": "api"},
+    )
+    configure_logging(settings, recorder.run.run_id)
+    services = Services.open(settings.data_dir, settings)
+    application = Application(
+        services,
+        settings,
+        build_router(services, settings),
+        recorder=recorder,
+    )
+    server = ApiServer(application, settings.api_host, port or settings.api_port)
+    print(f"listening on {server.url} (loopback only)")
+    print(f"explorer: {server.url}/")
+    print("token: export DA_API_TOKEN=<token>  (run 'desktop-assistant api token')")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stop()
+        services.close()
+        recorder.close()
+    return 0
 
 
 def _check_database(manager: SettingsManager) -> list[tuple[str, str, str | None]]:

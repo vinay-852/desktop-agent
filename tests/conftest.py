@@ -17,10 +17,13 @@ from typing import Any
 import pytest
 
 from desktop_assistant import secrets
+from desktop_assistant.api.app import Application
+from desktop_assistant.api.routes import build_router
 from desktop_assistant.config import SettingsManager, reset_settings_manager
 from desktop_assistant.config.schema import Settings
 from desktop_assistant.logging_setup import get_logger
-from desktop_assistant.observability import reset_recorder
+from desktop_assistant.observability import configure_recorder, reset_recorder
+from desktop_assistant.services import Services
 from desktop_assistant.storage import Storage
 from support.mocks import FakeClock, mock_server
 
@@ -134,3 +137,42 @@ def storage(data_dir: Path) -> Iterator[Storage]:
         yield opened
     finally:
         opened.close()
+
+
+@pytest.fixture
+def api_settings(data_dir: Path) -> Settings:
+    """Return settings with a token and one workspace inside ``tmp_path``."""
+    workspace = data_dir / "work"
+    workspace.mkdir(parents=True, exist_ok=True)
+    return Settings(
+        data_dir=data_dir,
+        api_token="test-token-not-real",
+        workspaces={"work": str(workspace)},
+        hook_urls=[],
+    )
+
+
+@pytest.fixture
+def services(api_settings: Settings) -> Iterator[Services]:
+    """Open the service layer against a temporary database."""
+    opened = Services.open(api_settings.data_dir, api_settings)
+    try:
+        yield opened
+    finally:
+        opened.close()
+
+
+@pytest.fixture
+def app(services: Services, api_settings: Settings) -> Iterator[Application]:
+    """Build the API application in process, with a recorder writing to tmp_path."""
+    recorder = configure_recorder(api_settings.data_dir, meta={"component": "test"})
+    try:
+        yield Application(
+            services,
+            api_settings,
+            build_router(services, api_settings),
+            recorder=recorder,
+        )
+    finally:
+        recorder.close()
+        reset_recorder()

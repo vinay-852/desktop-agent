@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,13 @@ class Settings:
     llm_api_key: str | None = None
     llm_model: str = ""
     llm_base_url: str = ""
+    api_host: str = "127.0.0.1"
+    api_port: int = 8765
+    api_token: str | None = None
+    workspaces: dict[str, str] = field(default_factory=dict)
+    rate_limit_per_minute: int = 600
+    max_request_bytes: int = 1_048_576
+    hook_urls: list[str] = field(default_factory=list)
 
     @classmethod
     def field_names(cls) -> frozenset[str]:
@@ -45,12 +52,26 @@ class Settings:
         return values
 
 
-CONFIG_FILE_SETTINGS: frozenset[str] = Settings.field_names() - {"data_dir", "llm_api_key"}
+CONFIG_FILE_SETTINGS: frozenset[str] = Settings.field_names() - {
+    "data_dir",
+    "llm_api_key",
+    "api_token",
+}
 
-SECRET_SETTINGS: frozenset[str] = frozenset({"llm_api_key"})
+SECRET_SETTINGS: frozenset[str] = frozenset({"llm_api_key", "api_token"})
 
 #: Settings bound at start-up; changing them needs a new process.
-RESTART_REQUIRED: frozenset[str] = frozenset({"data_dir", "llm_api_key"})
+RESTART_REQUIRED: frozenset[str] = frozenset(
+    {
+        "data_dir",
+        "llm_api_key",
+        "api_token",
+        "api_host",
+        "api_port",
+        "workspaces",
+        "hook_urls",
+    }
+)
 
 #: Everything else reloads live. Derived so a new setting cannot fall through the gap
 #: between "changed" and "applied".
