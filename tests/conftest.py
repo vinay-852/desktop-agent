@@ -21,6 +21,7 @@ from desktop_assistant.config import SettingsManager, reset_settings_manager
 from desktop_assistant.config.schema import Settings
 from desktop_assistant.logging_setup import get_logger
 from desktop_assistant.observability import reset_recorder
+from desktop_assistant.storage import Storage
 from support.mocks import FakeClock, mock_server
 
 __all__ = ["mock_server"]
@@ -123,3 +124,13 @@ def make_manager(data_dir: Path) -> Callable[..., SettingsManager]:
         return SettingsManager(config_file=config_file, environ=merged, cli_overrides=cli_overrides)
 
     return factory
+
+
+@pytest.fixture
+def storage(data_dir: Path) -> Iterator[Storage]:
+    """Open a migrated database inside ``tmp_path`` and close it after the test."""
+    opened = Storage.open(data_dir)
+    try:
+        yield opened
+    finally:
+        opened.close()

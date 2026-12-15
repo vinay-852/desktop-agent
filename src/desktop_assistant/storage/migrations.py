@@ -1,0 +1,293 @@
+"""Ordered schema migrations for the local SQLite database.
+
+Each migration is a tuple of single SQL statements so the whole migration can run
+inside one transaction: SQLite's ``executescript`` would commit first and leave a
+half-applied schema behind if a later statement failed.
+
+A migration that cannot be reversed has ``down=None``; ``downgrade`` refuses to
+cross it rather than pretending the data is safe.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Migration:
+    """One versioned schema change, applied in order and recorded in the ledger."""
+
+    version: int
+    name: str
+    up: tuple[str, ...]
+    down: tuple[str, ...] | None
+
+    @property
+    def checksum(self) -> str:
+        """Return a fingerprint of the forward statements to detect edited history."""
+        return hashlib.sha256("\n".join(self.up).encode("utf-8")).hexdigest()
+
+
+_CORE_TABLES = (
+    """
+    CREATE TABLE projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'cancelled')),
+        priority INTEGER NOT NULL DEFAULT 3 CHECK (priority BETWEEN 1 AND 5),
+        due_at TEXT,
+        completed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE events (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        starts_at TEXT NOT NULL,
+        ends_at TEXT,
+        location TEXT NOT NULL DEFAULT '',
+        details TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE notes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        title TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE conversations (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system', 'tool')),
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        deleted_with TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE workflows (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        definition TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'archived')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE memories (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    """
+    CREATE TABLE record_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        change_kind TEXT NOT NULL CHECK (change_kind IN ('create', 'update', 'delete', 'restore')),
+        changed_at TEXT NOT NULL,
+        before_json TEXT,
+        after_json TEXT,
+        actor TEXT,
+        run_id TEXT
+    )
+    """,
+    "CREATE INDEX idx_tasks_project ON tasks(project_id)",
+    "CREATE INDEX idx_tasks_status ON tasks(status)",
+    "CREATE INDEX idx_tasks_due ON tasks(due_at)",
+    "CREATE INDEX idx_tasks_deleted ON tasks(deleted_at)",
+    "CREATE INDEX idx_events_project ON events(project_id)",
+    "CREATE INDEX idx_events_starts ON events(starts_at)",
+    "CREATE INDEX idx_events_deleted ON events(deleted_at)",
+    "CREATE INDEX idx_notes_project ON notes(project_id)",
+    "CREATE INDEX idx_notes_deleted ON notes(deleted_at)",
+    "CREATE INDEX idx_projects_deleted ON projects(deleted_at)",
+    "CREATE INDEX idx_conversations_deleted ON conversations(deleted_at)",
+    "CREATE INDEX idx_messages_conversation ON messages(conversation_id)",
+    "CREATE INDEX idx_messages_deleted ON messages(deleted_at)",
+    "CREATE INDEX idx_workflows_deleted ON workflows(deleted_at)",
+    "CREATE INDEX idx_memories_kind ON memories(kind)",
+    "CREATE INDEX idx_memories_deleted ON memories(deleted_at)",
+    "CREATE INDEX idx_history_entity ON record_history(entity_type, entity_id, version)",
+    "CREATE INDEX idx_history_changed ON record_history(changed_at)",
+)
+
+_CORE_TABLE_NAMES = (
+    "record_history",
+    "messages",
+    "conversations",
+    "memories",
+    "workflows",
+    "notes",
+    "events",
+    "tasks",
+    "projects",
+)
+
+# Full-text search is added in a second migration so the backfill below is a real
+# data conversion: the index is built from rows that already existed.
+_FTS_TABLES = (
+    """
+    CREATE VIRTUAL TABLE notes_fts USING fts5(
+        title, body, content='notes', content_rowid='rowid', tokenize='porter unicode61'
+    )
+    """,
+    """
+    CREATE VIRTUAL TABLE tasks_fts USING fts5(
+        title, details, content='tasks', content_rowid='rowid', tokenize='porter unicode61'
+    )
+    """,
+    """
+    CREATE VIRTUAL TABLE messages_fts USING fts5(
+        content, content='messages', content_rowid='rowid', tokenize='porter unicode61'
+    )
+    """,
+)
+
+_FTS_TRIGGERS = (
+    """
+    CREATE TRIGGER notes_fts_insert AFTER INSERT ON notes BEGIN
+        INSERT INTO notes_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+    END
+    """,
+    """
+    CREATE TRIGGER notes_fts_delete AFTER DELETE ON notes BEGIN
+        INSERT INTO notes_fts(notes_fts, rowid, title, body)
+        VALUES ('delete', old.rowid, old.title, old.body);
+    END
+    """,
+    """
+    CREATE TRIGGER notes_fts_update AFTER UPDATE ON notes BEGIN
+        INSERT INTO notes_fts(notes_fts, rowid, title, body)
+        VALUES ('delete', old.rowid, old.title, old.body);
+        INSERT INTO notes_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+    END
+    """,
+    """
+    CREATE TRIGGER tasks_fts_insert AFTER INSERT ON tasks BEGIN
+        INSERT INTO tasks_fts(rowid, title, details) VALUES (new.rowid, new.title, new.details);
+    END
+    """,
+    """
+    CREATE TRIGGER tasks_fts_delete AFTER DELETE ON tasks BEGIN
+        INSERT INTO tasks_fts(tasks_fts, rowid, title, details)
+        VALUES ('delete', old.rowid, old.title, old.details);
+    END
+    """,
+    """
+    CREATE TRIGGER tasks_fts_update AFTER UPDATE ON tasks BEGIN
+        INSERT INTO tasks_fts(tasks_fts, rowid, title, details)
+        VALUES ('delete', old.rowid, old.title, old.details);
+        INSERT INTO tasks_fts(rowid, title, details) VALUES (new.rowid, new.title, new.details);
+    END
+    """,
+    """
+    CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+    END
+    """,
+    """
+    CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content)
+        VALUES ('delete', old.rowid, old.content);
+    END
+    """,
+    """
+    CREATE TRIGGER messages_fts_update AFTER UPDATE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content)
+        VALUES ('delete', old.rowid, old.content);
+        INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+    END
+    """,
+)
+
+_FTS_BACKFILL = (
+    "INSERT INTO notes_fts(rowid, title, body) SELECT rowid, title, body FROM notes",
+    "INSERT INTO tasks_fts(rowid, title, details) SELECT rowid, title, details FROM tasks",
+    "INSERT INTO messages_fts(rowid, content) SELECT rowid, content FROM messages",
+)
+
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(
+        version=1,
+        name="core schema",
+        up=_CORE_TABLES,
+        down=tuple(f"DROP TABLE {name}" for name in _CORE_TABLE_NAMES),
+    ),
+    Migration(
+        version=2,
+        name="full-text search",
+        up=_FTS_TABLES + _FTS_TRIGGERS + _FTS_BACKFILL,
+        down=(
+            "DROP TRIGGER notes_fts_insert",
+            "DROP TRIGGER notes_fts_delete",
+            "DROP TRIGGER notes_fts_update",
+            "DROP TRIGGER tasks_fts_insert",
+            "DROP TRIGGER tasks_fts_delete",
+            "DROP TRIGGER tasks_fts_update",
+            "DROP TRIGGER messages_fts_insert",
+            "DROP TRIGGER messages_fts_delete",
+            "DROP TRIGGER messages_fts_update",
+            "DROP TABLE notes_fts",
+            "DROP TABLE tasks_fts",
+            "DROP TABLE messages_fts",
+        ),
+    ),
+)
+
+LATEST_VERSION = MIGRATIONS[-1].version

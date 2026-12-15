@@ -1,11 +1,11 @@
 # Local Desktop Assistant
 
 A local-first backend for a desktop assistant. Everything runs on your machine: configuration,
-logging, run traces and (from later milestones) storage and model calls stay in a local data
-directory, and secrets are read from the environment only. This repository delivers milestone
-**M1, foundation only**: a stdlib-only Python package with layered configuration, structured
-logging, local observability and a CLI. M1 performs **no network activity at all** - no HTTP
-server, no database, no LLM call.
+logging, run traces, stored records and (from later milestones) model calls stay in a local data
+directory, and secrets are read from the environment only. This repository delivers milestones
+**M1 (foundation)** and **M2 (data layer)**: a stdlib-only Python package with layered
+configuration, structured logging, local observability, a SQLite data layer with history and
+search, and a CLI. Nothing here performs **network activity** - no HTTP server, no LLM call.
 
 ## Requirements
 
@@ -19,6 +19,8 @@ uv sync                              # create .venv and install the dev dependen
 uv run desktop-assistant doctor      # check the environment and data directory
 uv run desktop-assistant config show # print the resolved configuration
 uv run desktop-assistant demo        # write one local run trace to the data directory
+uv run desktop-assistant db status   # show the schema version and migrations
+uv run desktop-assistant db migrate  # apply pending schema migrations
 uv run pytest                        # run the test suite
 ```
 
@@ -50,6 +52,8 @@ The config file is searched in this order, first match wins:
 | `log_backup_count`             | `3`       | Rotated file logs to keep           |
 | `observability_enabled`        | `true`    | Record local run traces and events  |
 | `observability_retention_days` | `30`      | Delete runs older than this         |
+| `trash_retention_days`         | `30`      | Erase records deleted this long ago |
+| `history_retention_days`       | `365`     | Prune change history older than this |
 | `config_watch_interval_s`      | `2.0`     | Config re-read interval, seconds    |
 | `llm_model`                    | `""`      | Provider model name, from M5        |
 | `llm_base_url`                 | `""`      | Optional OpenAI-compatible base URL |
@@ -78,6 +82,78 @@ All local state lives in one directory, created on first use with `0700` permiss
 
 Override it with `DA_DATA_DIR` or `--data-dir`. For a single run, `--set KEY=VALUE` overrides any
 setting without editing a file, for example `--set log_level=debug`.
+
+## Storage
+
+Records live in `<data_dir>/assistant.db` (SQLite, `0600`, inside the `0700` data directory). The
+database is opened through repositories, so callers work with record objects and never write SQL.
+There are eight record kinds: projects, tasks, events, notes, conversations, messages, workflows
+and long-term memories.
+
+Every record has `version`, `created_at`, `updated_at` and `deleted_at`. Deleting is soft: the row
+is hidden, recoverable for `trash_retention_days`, then erased by retention.
+
+### Links and deletion
+
+| Link | Rule |
+| --- | --- |
+| conversation -> messages | Deleting a conversation hides its messages with it and restoring brings back exactly those. Messages deleted separately stay deleted. Purging cascades (`ON DELETE CASCADE`) |
+| project -> tasks, events, notes | Deleting a project changes nothing for its items: they stay visible and linked. Purging the project sets their `project_id` to NULL (`ON DELETE SET NULL`) |
+| workflow, memory | No outgoing links |
+
+### History and restore
+
+Every create, update, delete and restore appends a row to `record_history` in the same transaction,
+with before and after snapshots. History is append-only: restoring an earlier version applies it as
+a new version, so the restore itself is auditable.
+
+```bash
+uv run desktop-assistant db history note <id>
+uv run desktop-assistant db restore note <id> --from-version 2
+```
+
+### Search
+
+Full-text search covers notes (title and body), tasks (title and details) and messages (content)
+through SQLite FTS5, kept in sync by triggers. Soft-deleted records never appear.
+
+```bash
+uv run desktop-assistant db search "flight midnight" --kind note --limit 5
+```
+
+### Two writers
+
+Writes are optimistic: an update states the version it read, and a stale version raises a conflict
+instead of overwriting. Notes also offer a three-way merge that combines edits to different lines
+and refuses overlapping edits with `<<<<<<< ours` markers. SQLite runs in WAL mode with a 5 second
+busy timeout, so a background writer queues rather than failing.
+
+### Schema changes
+
+Migrations are ordered, recorded in `schema_migrations` with a checksum, and verified on open:
+editing an applied migration is refused. Reversal is available where it is honest, and refuses
+without `--yes` because dropping a table erases its rows.
+
+```bash
+uv run desktop-assistant db status
+uv run desktop-assistant db migrate
+uv run desktop-assistant db downgrade --to 1 --yes
+```
+
+### Retention
+
+Three things expire; live user content never does. Preview first, erase with `--apply`.
+
+| Category | Default window |
+| --- | --- |
+| Records deleted by the user | `trash_retention_days` (30) |
+| Change history entries | `history_retention_days` (365) |
+| Observability run traces | `observability_retention_days` (30) |
+
+```bash
+uv run desktop-assistant db retention          # what would be erased
+uv run desktop-assistant db retention --apply  # erase it
+```
 
 ## Observability
 
@@ -109,9 +185,9 @@ environment cannot appear in a log line.
 ```
 desktop-agent/
 ├── config/config.example.toml   # documented example configuration
-├── docs/                        # design notes and ADRs
-├── src/desktop_assistant/       # the package (config/, observability/)
-├── tests/                       # pytest suite
+├── docs/                        # milestone plans and ADRs
+├── src/desktop_assistant/       # the package (config/, observability/, storage/)
+├── tests/                       # pytest suite, all against temporary data
 ├── .env.example                 # documented environment placeholders
 ├── pyproject.toml               # packaging, pytest and ruff configuration
 └── README.md
@@ -124,14 +200,15 @@ uv run pytest
 uv run ruff check .
 ```
 
-The suite runs locally and needs no credentials or network access.
+The suite runs locally and needs no credentials or network access. Every test uses a temporary
+data directory and a temporary database; no test touches real user data.
 
 ## Milestones
 
 | Milestone | Status      |
 | --------- | ----------- |
 | M1        | done        |
-| M2        | not started |
+| M2        | done        |
 | M3        | not started |
 | M4        | not started |
 | M5        | not started |
@@ -141,4 +218,5 @@ The suite runs locally and needs no credentials or network access.
 | M9        | not started |
 | M10       | not started |
 
-M1 covers configuration, logging, observability and the CLI. Later milestones are not started.
+M1 covers configuration, logging, observability and the CLI. M2 covers SQLite storage, migrations,
+history, search and retention. Later milestones are not started.

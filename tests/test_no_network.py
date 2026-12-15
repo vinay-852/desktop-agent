@@ -1,4 +1,4 @@
-"""Tests that the M1 commands never open a network connection.
+"""Tests that no command opens a network connection.
 
 The mock server listens on the loopback interface and records every request it
 receives. Pointing ``DA_LLM_BASE_URL`` at it gives any accidental call an obvious
@@ -16,11 +16,20 @@ import pytest
 from desktop_assistant.cli import main
 from support.mocks import MockServer
 
-COMMANDS: tuple[list[str], ...] = (["demo"], ["config", "show"], ["config", "check"])
+COMMANDS: tuple[list[str], ...] = (
+    ["demo"],
+    ["config", "show"],
+    ["config", "check"],
+    ["db", "status"],
+    ["db", "migrate"],
+    ["db", "search", "anything"],
+    ["db", "retention"],
+    ["doctor"],
+)
 
 
 def _run_all(data_dir: Path) -> list[int]:
-    """Run every M1 command against the temporary data directory."""
+    """Run every command against the temporary data directory."""
     return [main([*argv, "--data-dir", str(data_dir)]) for argv in COMMANDS]
 
 
@@ -35,7 +44,7 @@ def test_the_commands_make_no_requests(
     codes = _run_all(data_dir)
 
     capsys.readouterr()
-    assert codes == [0, 0, 0]
+    assert codes == [0] * len(COMMANDS)
     assert mock_server.requests == []
 
 
@@ -55,5 +64,5 @@ def test_the_commands_work_when_connecting_is_forbidden(
     codes = _run_all(data_dir)
 
     capsys.readouterr()
-    assert codes == [0, 0, 0]
+    assert codes == [0] * len(COMMANDS)
     assert mock_server.requests == []

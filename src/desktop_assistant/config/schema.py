@@ -20,6 +20,8 @@ class Settings:
     log_backup_count: int = 3
     observability_enabled: bool = True
     observability_retention_days: int = 30
+    trash_retention_days: int = 30
+    history_retention_days: int = 365
     config_watch_interval_s: float = 2.0
     llm_api_key: str | None = None
     llm_model: str = ""

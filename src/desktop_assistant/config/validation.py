@@ -98,6 +98,8 @@ VALIDATORS: dict[str, Validator] = {
     "log_backup_count": _integer_at_least(0),
     "observability_enabled": _flag,
     "observability_retention_days": _integer_at_least(1),
+    "trash_retention_days": _integer_at_least(1),
+    "history_retention_days": _integer_at_least(1),
     "config_watch_interval_s": _number_at_least(0.1),
     "llm_api_key": _secret,
     "llm_model": _text,

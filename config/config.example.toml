@@ -31,6 +31,16 @@ observability_enabled = true
 # Delete observability runs older than this many days.
 observability_retention_days = 30
 
+# Retention --------------------------------------------------------------------
+
+# Permanently erase records that were deleted more than this many days ago.
+# Until then they stay hidden but recoverable.
+trash_retention_days = 30
+
+# Prune change-history entries older than this many days. The current state of
+# every record is kept regardless; only the older versions disappear.
+history_retention_days = 365
+
 # Configuration ---------------------------------------------------------------
 
 # How often the config file is re-read for live reload, in seconds.

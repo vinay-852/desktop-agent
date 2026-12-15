@@ -39,11 +39,24 @@ from desktop_assistant.config import (
     configure_settings_manager,
 )
 from desktop_assistant.config.validation import unknown_key_problem
-from desktop_assistant.errors import AssistantError
+from desktop_assistant.errors import AssistantError, SchemaError, StorageError
 from desktop_assistant.logging_setup import configure_logging, get_logger
 from desktop_assistant.observability import Recorder, configure_recorder, latest_run_id
 from desktop_assistant.observability.run import EVENTS_FILE, SUMMARY_FILE
 from desktop_assistant.paths import ensure_data_dir, logs_dir, observability_root, resolve_data_dir
+from desktop_assistant.storage import Storage
+from desktop_assistant.storage.retention import RetentionPolicy
+
+ENTITY_TYPES = (
+    "project",
+    "task",
+    "event",
+    "note",
+    "conversation",
+    "message",
+    "workflow",
+    "memory",
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -123,7 +136,71 @@ def _build_parser() -> argparse.ArgumentParser:
         parents=[global_flags],
         help="write one local observability run trace",
     )
+    _add_db_commands(commands, global_flags)
     return parser
+
+
+def _add_db_commands(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    global_flags: argparse.ArgumentParser,
+) -> None:
+    """Register the ``db`` command group."""
+    db = commands.add_parser(
+        "db",
+        parents=[global_flags],
+        help="inspect and maintain the local SQLite database",
+    )
+    db_commands = db.add_subparsers(dest="db_command", metavar="command", required=True)
+    db_commands.add_parser(
+        "status", parents=[global_flags], help="show applied and pending schema versions"
+    )
+    migrate = db_commands.add_parser(
+        "migrate", parents=[global_flags], help="apply pending schema migrations"
+    )
+    migrate.add_argument("--to", type=int, metavar="VERSION", help="stop at this version")
+    downgrade = db_commands.add_parser(
+        "downgrade", parents=[global_flags], help="reverse migrations above a version"
+    )
+    downgrade.add_argument("--to", type=int, metavar="VERSION", required=True)
+    downgrade.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm the reversal; dropping a table erases the rows in it",
+    )
+    search = db_commands.add_parser(
+        "search", parents=[global_flags], help="full-text search notes, tasks and messages"
+    )
+    search.add_argument("query")
+    search.add_argument(
+        "--kind",
+        action="append",
+        choices=["note", "task", "message"],
+        help="restrict to one kind; repeatable",
+    )
+    search.add_argument("--limit", type=int, default=20, metavar="N")
+    history = db_commands.add_parser(
+        "history", parents=[global_flags], help="print the change history of one record"
+    )
+    history.add_argument("entity_type", choices=ENTITY_TYPES)
+    history.add_argument("entity_id")
+    restore = db_commands.add_parser(
+        "restore", parents=[global_flags], help="reapply an earlier version of a record"
+    )
+    restore.add_argument("entity_type", choices=ENTITY_TYPES)
+    restore.add_argument("entity_id")
+    restore.add_argument(
+        "--from-version",
+        type=int,
+        required=True,
+        metavar="VERSION",
+        help="the version to reapply",
+    )
+    retention = db_commands.add_parser(
+        "retention", parents=[global_flags], help="show what retention would erase"
+    )
+    retention.add_argument(
+        "--apply", action="store_true", help="erase the expired items instead of only listing them"
+    )
 
 
 def _global_parser() -> argparse.ArgumentParser:
@@ -174,6 +251,8 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "demo":
         return _cmd_demo(config_file, overrides)
     manager = configure_settings_manager(config_file=config_file, cli_overrides=overrides)
+    if args.command == "db":
+        return _cmd_db(manager, args)
     if args.config_command == "show":
         return _cmd_config_show(manager, as_json=args.json)
     if args.config_command == "check":
@@ -363,6 +442,7 @@ def _cmd_doctor(config_file: Path | None, overrides: Mapping[str, Any]) -> int:
             configure_logging(manager.settings)
         except (ConfigError, OSError) as exc:
             checks.append(("fail", "logging", str(exc)))
+        checks.extend(_check_database(manager))
 
     checks.append(_check_writable_dir("log directory", logs_dir(data_dir)))
 
@@ -380,7 +460,9 @@ def _cmd_doctor(config_file: Path | None, overrides: Mapping[str, Any]) -> int:
     if key_set:
         checks.append(("ok", "llm api key set (DA_LLM_API_KEY)", None))
     else:
-        checks.append(("note", "llm api key", "DA_LLM_API_KEY is not set; M1 needs no key"))
+        checks.append(
+            ("note", "llm api key", "DA_LLM_API_KEY is not set; no key is needed before M5")
+        )
 
     checks.append(_check_git_hygiene())
 
@@ -392,6 +474,36 @@ def _cmd_doctor(config_file: Path | None, overrides: Mapping[str, Any]) -> int:
         f"{counts['skipped']} skipped, {counts['fail']} failed"
     )
     return 1 if counts["fail"] else 0
+
+
+def _check_database(manager: SettingsManager) -> list[tuple[str, str, str | None]]:
+    """Open the local database and report schema version, pending work and integrity."""
+    try:
+        storage = Storage.open(manager.data_dir)
+    except (SchemaError, StorageError, OSError) as exc:
+        return [("fail", "database", str(exc))]
+    try:
+        pending = storage.db.pending()
+        version = max(
+            (entry.version for entry in storage.schema_status() if not entry.pending), default=0
+        )
+        if pending:
+            return [("fail", f"database {storage.db.path}", f"{len(pending)} migration(s) pending")]
+        integrity = storage.db.integrity()
+        if integrity != "ok":
+            return [("fail", "database integrity", integrity)]
+        counts = ", ".join(
+            f"{name} {repository.count()}"
+            for name, repository in (
+                ("tasks", storage.tasks),
+                ("notes", storage.notes),
+                ("events", storage.events),
+                ("conversations", storage.conversations),
+            )
+        )
+        return [("ok", f"database {storage.db.path}", f"schema {version}; {counts}")]
+    finally:
+        storage.close()
 
 
 def _mode(path: Path) -> str:
@@ -481,4 +593,127 @@ def _report_demo(manager: SettingsManager, recorder: Recorder) -> int:
     print(f"total cost: ${recorder.total_cost_usd:.6f}")
     print(f"latest run: {latest_run_id(manager.data_dir)}")
     print(f"inspect: {run_dir / EVENTS_FILE} and {run_dir / SUMMARY_FILE}")
+    return 0
+
+
+def _cmd_db(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """Open the local database and run one maintenance or inspection command."""
+    # Schema commands must see the database as it is; data commands need it migrated.
+    auto_migrate = args.db_command not in {"status", "migrate", "downgrade"}
+    with Storage.open(manager.data_dir, migrate=auto_migrate) as storage:
+        command = args.db_command
+        if command == "status":
+            return _db_status(storage)
+        if command == "migrate":
+            return _db_migrate(storage, args.to)
+        if command == "downgrade":
+            return _db_downgrade(storage, args.to, args.yes)
+        if command == "search":
+            return _db_search(storage, args.query, args.kind, args.limit)
+        if command == "history":
+            return _db_history(storage, args.entity_type, args.entity_id)
+        if command == "restore":
+            return _db_restore(storage, args.entity_type, args.entity_id, args.from_version)
+        return _db_retention(manager, storage, apply=args.apply)
+
+
+def _db_status(storage: Storage) -> int:
+    """Print the schema ledger with applied and pending versions."""
+    status = storage.schema_status()
+    applied = max((entry.version for entry in status if not entry.pending), default=0)
+    print(f"database: {storage.db.path}")
+    print(f"schema version: {applied} (latest {status[-1].version})")
+    for entry in status:
+        state = "pending" if entry.pending else f"applied {entry.applied_at}"
+        print(f"  {entry.version}  {entry.name:<20} {state}")
+    return 0
+
+
+def _db_migrate(storage: Storage, target: int | None) -> int:
+    """Apply pending migrations and report each one."""
+    ran = storage.migrate(target)
+    if not ran:
+        print("schema is up to date")
+        return 0
+    for migration in ran:
+        print(f"applied {migration.version} {migration.name}")
+    return 0
+
+
+def _db_downgrade(storage: Storage, target: int, confirmed: bool) -> int:
+    """Reverse migrations above ``target``; refuses without ``--yes``."""
+    if not confirmed:
+        _print_problems([f"downgrading to version {target} can erase data; pass --yes to confirm"])
+        return 2
+    undone = storage.downgrade(target)
+    if not undone:
+        print(f"already at schema version {target}")
+        return 0
+    for migration in undone:
+        print(f"reversed {migration.version} {migration.name}")
+    return 0
+
+
+def _db_search(storage: Storage, query: str, kinds: list[str] | None, limit: int) -> int:
+    """Print full-text matches with a snippet of the matching text."""
+    hits = storage.search(query, kinds=kinds, limit=limit)
+    if not hits:
+        print(f"no matches for {query!r}")
+        return 0
+    for hit in hits:
+        print(f"{hit.kind:<8} {hit.id}  {hit.title}")
+        if hit.snippet:
+            print(f"         {hit.snippet}")
+    return 0
+
+
+def _db_history(storage: Storage, entity_type: str, entity_id: str) -> int:
+    """Print every recorded version of one record, oldest first."""
+    records = storage.history(entity_type, entity_id)
+    if not records:
+        print(f"no history for {entity_type} {entity_id}")
+        return 0
+    for entry in records:
+        changed = _changed_fields(entry.before, entry.after)
+        print(f"v{entry.version:<3} {entry.change_kind:<8} {entry.changed_at}  {changed}")
+    return 0
+
+
+def _changed_fields(before: Mapping[str, Any] | None, after: Mapping[str, Any] | None) -> str:
+    """Describe which fields a history entry changed."""
+    if before is None:
+        return "created"
+    if after is None:
+        return "deleted"
+    names = sorted(
+        name
+        for name in set(before) | set(after)
+        if name not in {"updated_at", "version"} and before.get(name) != after.get(name)
+    )
+    return ", ".join(names) or "no field changed"
+
+
+def _db_restore(storage: Storage, entity_type: str, entity_id: str, version: int) -> int:
+    """Reapply an earlier version as a new version and report the result."""
+    record = storage.restore_version(entity_type, entity_id, version)
+    print(
+        f"restored {entity_type} {entity_id} from version {version} "
+        f"as version {getattr(record, 'version', '?')}"
+    )
+    return 0
+
+
+def _db_retention(manager: SettingsManager, storage: Storage, *, apply: bool) -> int:
+    """Show what retention covers, and erase it only when asked."""
+    policy = RetentionPolicy(
+        trash_days=manager.settings.trash_retention_days,
+        history_days=manager.settings.history_retention_days,
+        run_days=manager.settings.observability_retention_days,
+    )
+    actions = storage.apply_retention(policy) if apply else storage.retention_plan(policy)
+    verb = "erased" if apply else "would erase"
+    for action in actions:
+        print(f"{verb} {action.count} {action.description}")
+    if not apply:
+        print("nothing was erased; run with --apply to erase")
     return 0
