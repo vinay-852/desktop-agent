@@ -138,3 +138,61 @@ class HttpChatModel(BaseChatModel):
             response_metadata={"model": self.model_id, "raw_usage": usage},
         )
         return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+class HttpEmbeddingModel:
+    """Call an OpenAI-compatible ``/embeddings`` endpoint."""
+
+    def __init__(
+        self,
+        model_id: str,
+        base_url: str,
+        api_key: str,
+        timeout_s: float = 60.0,
+    ) -> None:
+        """Configure the endpoint."""
+        self.model_id = model_id
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.timeout_s = timeout_s
+
+    def embed(self, texts: list[str]) -> tuple[list[list[float]], int]:
+        """Return one vector per text and the reported prompt tokens."""
+        request = urllib.request.Request(
+            f"{self.base_url}/embeddings",
+            data=json.dumps({"model": self.model_id, "input": texts}).encode(),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                body = json.loads(response.read().decode())
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode()[:300]
+            except Exception:
+                detail = ""
+            raise ProviderError(
+                classify_status(exc.code), f"HTTP {exc.code}: {detail or exc.reason}"
+            ) from exc
+        except TimeoutError as exc:
+            raise ProviderError("timeout", "the provider did not answer in time") from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                raise ProviderError("timeout", "the provider did not answer in time") from exc
+            raise ProviderError(
+                "connection", f"could not reach the provider: {exc.reason}"
+            ) from exc
+        data = body.get("data") or []
+        if len(data) != len(texts):
+            raise ProviderError("server_error", "the provider returned the wrong number of vectors")
+        vectors = [
+            item.get("embedding") or []
+            for item in sorted(data, key=lambda item: item.get("index", 0))
+        ]
+        tokens = int((body.get("usage") or {}).get("prompt_tokens") or 0)
+        return vectors, tokens

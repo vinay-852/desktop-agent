@@ -6,13 +6,14 @@ from desktop_assistant.llm.calls import CallLog, CallRecord
 from desktop_assistant.llm.gateway import (
     Attempt,
     Completion,
+    EmbeddingResult,
     Gateway,
     GatewayExhaustedError,
     LlmError,
     ModelUnavailableError,
     UnknownModelError,
 )
-from desktop_assistant.llm.providers import HttpChatModel, ProviderError
+from desktop_assistant.llm.providers import HttpChatModel, HttpEmbeddingModel, ProviderError
 from desktop_assistant.llm.registry import ModelRecord, ModelRegistry, key_variable
 
 __all__ = [
@@ -20,9 +21,11 @@ __all__ = [
     "CallLog",
     "CallRecord",
     "Completion",
+    "EmbeddingResult",
     "Gateway",
     "GatewayExhaustedError",
     "HttpChatModel",
+    "HttpEmbeddingModel",
     "LlmError",
     "ModelRecord",
     "ModelRegistry",

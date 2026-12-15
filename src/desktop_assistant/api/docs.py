@@ -95,6 +95,13 @@ const ENDPOINTS = [
   ["GET", "/api/v1/costs", "spend so far"],
   ["GET", "/api/v1/assistants", "the built-in assistants"],
   ["POST", "/api/v1/assistants/chat/messages", "talk to an assistant"],
+  ["POST", "/api/v1/index/scan", "index a workspace"],
+  ["GET", "/api/v1/index", "index status"],
+  ["GET", "/api/v1/documents", "indexed documents"],
+  ["POST", "/api/v1/knowledge/search", "ranked passages with reasons"],
+  ["POST", "/api/v1/knowledge/ask", "answer from documents, with sources"],
+  ["GET", "/api/v1/contradictions", "where documents disagree"],
+  ["GET", "/api/v1/eval/runs", "retrieval score trend"],
 ];
 
 const tokenInput = document.getElementById("token");

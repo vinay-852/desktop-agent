@@ -157,7 +157,34 @@ def file_process(ctx: JobContext) -> dict[str, Any]:
     }
 
 
+def index_folder(ctx: JobContext) -> dict[str, Any]:
+    """Index or reindex a workspace through the knowledge service."""
+    knowledge = getattr(ctx.services, "knowledge", None)
+    if knowledge is None:
+        raise RuntimeError("knowledge is not configured in this process")
+    workspace = str(ctx.job.payload["workspace"])
+    path = str(ctx.job.payload.get("path", ""))
+    return knowledge.index(
+        workspace,
+        path,
+        progress=lambda value: ctx.progress(value),
+        check_cancel=ctx.check_cancelled,
+    )
+
+
+def rebuild_index(ctx: JobContext) -> dict[str, Any]:
+    """Drop and rebuild one workspace's index."""
+    knowledge = getattr(ctx.services, "knowledge", None)
+    if knowledge is None:
+        raise RuntimeError("knowledge is not configured in this process")
+    workspace = str(ctx.job.payload["workspace"])
+    ctx.check_cancelled()
+    return knowledge.rebuild(workspace)
+
+
 DEFAULT_HANDLERS = {
+    "index.folder": index_folder,
+    "index.rebuild": rebuild_index,
     "demo.stream": demo_stream,
     "import.notes": import_notes,
     "briefing.daily": briefing_daily,

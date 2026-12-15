@@ -146,7 +146,58 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_api_commands(commands, global_flags)
     _add_jobs_commands(commands, global_flags)
     _add_models_commands(commands, global_flags)
+    _add_kb_commands(commands, global_flags)
     return parser
+
+
+def _add_kb_commands(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    global_flags: argparse.ArgumentParser,
+) -> None:
+    """Register the ``kb`` command group for the document index."""
+    kb = commands.add_parser(
+        "kb",
+        parents=[global_flags],
+        help="index and search the documents in your workspaces",
+    )
+    kb_commands = kb.add_subparsers(dest="kb_command", metavar="command", required=True)
+    index = kb_commands.add_parser(
+        "index", parents=[global_flags], help="index a workspace, or a path inside it"
+    )
+    index.add_argument("workspace")
+    index.add_argument("--path", default="")
+    kb_commands.add_parser(
+        "status", parents=[global_flags], help="show documents, chunks and index health"
+    )
+    search = kb_commands.add_parser(
+        "search", parents=[global_flags], help="show ranked passages with the reasons"
+    )
+    search.add_argument("question")
+    search.add_argument("--workspace")
+    search.add_argument("--k", type=int, default=None)
+    ask = kb_commands.add_parser(
+        "ask", parents=[global_flags], help="answer from documents, with sources"
+    )
+    ask.add_argument("question")
+    ask.add_argument("--workspace")
+    ask.add_argument("--k", type=int, default=None)
+    ask.add_argument("--conflicts", action="store_true", help="also surface contradictions")
+    rebuild = kb_commands.add_parser(
+        "rebuild", parents=[global_flags], help="drop and rebuild one workspace's index"
+    )
+    rebuild.add_argument("workspace")
+    eval_add = kb_commands.add_parser(
+        "eval-add", parents=[global_flags], help="add a question to the retrieval evaluation"
+    )
+    eval_add.add_argument("question")
+    eval_add.add_argument(
+        "--path", action="append", required=True, help="expected document path; repeatable"
+    )
+    eval_run = kb_commands.add_parser(
+        "eval", parents=[global_flags], help="measure recall and MRR on the question set"
+    )
+    eval_run.add_argument("--k", type=int, default=None)
+    kb_commands.add_parser("eval-runs", parents=[global_flags], help="show past retrieval scores")
 
 
 def _add_models_commands(
@@ -378,6 +429,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _cmd_models(manager, args)
     if args.command == "chat":
         return _cmd_chat(manager, args)
+    if args.command == "kb":
+        return _cmd_kb(manager, args)
     if args.command == "db":
         return _cmd_db(manager, args)
     if args.config_command == "show":
@@ -1067,6 +1120,99 @@ def _cmd_chat(manager: SettingsManager, args: argparse.Namespace) -> int:
             f"${reply.cost_usd:.6f} | conversation {reply.conversation_id}]",
             file=sys.stderr,
         )
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_kb(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """Index, search, answer and evaluate over the document store."""
+    runtime = Runtime.open(manager.data_dir, lambda: manager.settings)
+    try:
+        command = args.kb_command
+        if command == "index":
+            summary = runtime.knowledge.index(args.workspace, args.path)
+            print(
+                f"indexed {summary['indexed']}, unchanged {summary['unchanged']}, "
+                f"skipped {summary['skipped']}, removed {summary['removed']}, "
+                f"chunks {summary['chunks']}"
+            )
+            for error in summary["errors"][:5]:
+                print(f"error: {error['path']}: {error['error']}", file=sys.stderr)
+            return 0
+        if command == "status":
+            status = runtime.knowledge.status()
+            print(
+                f"documents: {status['documents']}  chunks: {status['chunks']}  "
+                f"fts rows: {status['fts_rows']}  consistent: {status['consistent']}"
+            )
+            for state, count in sorted(status["by_status"].items()):
+                print(f"  {state:<9} {count}")
+            for document in status["documents_detail"][:20]:
+                print(
+                    f"  {document['status']:<8} {document['workspace']}/{document['path']} "
+                    f"({document['chunks']} chunks)"
+                )
+            return 0
+        if command == "search":
+            results = runtime.knowledge.search(args.question, workspace=args.workspace, k=args.k)
+            if not results:
+                print("no passages matched")
+                return 0
+            for item in results:
+                why = item.why
+                print(
+                    f"{item.score:.4f}  {item.path}  "
+                    f"[keyword {why.get('keyword_rank')}, semantic {why.get('semantic_rank')}, "
+                    f"phrase {why.get('phrase_bonus')}, title {why.get('title_bonus')}]"
+                )
+                print(f"    {item.text[:160].replace(chr(10), ' ')}")
+            return 0
+        if command == "ask":
+            answer = runtime.knowledge.ask(
+                args.question,
+                workspace=args.workspace,
+                k=args.k,
+                check_conflicts=args.conflicts,
+            )
+            print(answer.text)
+            if answer.sources:
+                print("\nsources:")
+                for source in answer.sources:
+                    print(f"  [{source['n']}] {source['path']} (score {source['score']:.4f})")
+            for conflict in answer.conflicts:
+                print(
+                    f"conflict: {conflict['document_a']} vs {conflict['document_b']}: "
+                    f"{conflict['explanation']}"
+                )
+            return 0
+        if command == "rebuild":
+            summary = runtime.knowledge.rebuild(args.workspace)
+            print(
+                f"rebuilt {args.workspace}: {summary['indexed']} documents, "
+                f"{summary['chunks']} chunks"
+            )
+            return 0
+        if command == "eval-add":
+            question_id = runtime.knowledge.add_eval_question(args.question, args.path)
+            print(f"added evaluation question {question_id}")
+            return 0
+        if command == "eval":
+            result = runtime.knowledge.eval_run(k=args.k)
+            print(
+                f"questions {result['questions']} at k={result['k']}: "
+                f"recall {result['recall']:.3f}, MRR {result['mrr']:.3f}"
+            )
+            return 0
+        runs = runtime.knowledge.eval_runs()
+        if not runs:
+            print("no evaluation runs yet")
+            return 0
+        for run in runs:
+            print(
+                f"{run['ran_at']}  k={run['k']}  questions={run['questions']}  "
+                f"recall={run['recall']:.3f}  mrr={run['mrr']:.3f}"
+            )
         return 0
     finally:
         runtime.close()

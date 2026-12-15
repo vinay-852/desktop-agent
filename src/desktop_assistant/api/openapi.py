@@ -530,6 +530,69 @@ def openapi_document() -> dict[str, Any]:
                 "responses": _responses(),
             }
         },
+        "/api/v1/index/scan": {
+            "post": {
+                "summary": "Index a workspace as a background job",
+                "responses": _responses("202"),
+            }
+        },
+        "/api/v1/index": {
+            "get": {
+                "summary": "Index status: documents, chunks and FTS health",
+                "parameters": [_query_param("workspace")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/index/rebuild": {
+            "post": {"summary": "Drop and rebuild one workspace", "responses": _responses("202")}
+        },
+        "/api/v1/index/repair": {
+            "post": {"summary": "Rebuild the full-text index", "responses": _responses()}
+        },
+        "/api/v1/documents": {
+            "get": {
+                "summary": "Indexed documents",
+                "parameters": [_query_param("workspace"), _query_param("status")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/documents/{document_id}": {
+            "get": {
+                "summary": "One indexed document",
+                "parameters": [_path_param("document_id")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/knowledge/search": {
+            "post": {"summary": "Ranked passages with the reasons", "responses": _responses()}
+        },
+        "/api/v1/knowledge/ask": {
+            "post": {"summary": "Answer from documents, with sources", "responses": _responses()}
+        },
+        "/api/v1/contradictions": {
+            "get": {
+                "summary": "Detected contradictions",
+                "parameters": [_query_param("status")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/contradictions/{contradiction_id}/dismiss": {
+            "post": {
+                "summary": "Mark a contradiction as reviewed",
+                "parameters": [_path_param("contradiction_id")],
+                "responses": _responses("204"),
+            }
+        },
+        "/api/v1/eval/questions": {
+            "get": {"summary": "The retrieval evaluation set", "responses": _responses()},
+            "post": {"summary": "Add an evaluation question", "responses": _responses("201")},
+        },
+        "/api/v1/eval/run": {
+            "post": {"summary": "Measure recall@k and MRR", "responses": _responses()}
+        },
+        "/api/v1/eval/runs": {
+            "get": {"summary": "Past retrieval scores", "responses": _responses()}
+        },
         "/api/v1/cache": {
             "get": {"summary": "Cache entry counts", "responses": _responses()},
             "delete": {

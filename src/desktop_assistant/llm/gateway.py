@@ -20,7 +20,7 @@ from desktop_assistant import secrets
 from desktop_assistant.config import Settings
 from desktop_assistant.errors import AssistantError, NotFoundError
 from desktop_assistant.llm.calls import CallLog
-from desktop_assistant.llm.providers import HttpChatModel, ProviderError
+from desktop_assistant.llm.providers import HttpChatModel, HttpEmbeddingModel, ProviderError
 from desktop_assistant.llm.registry import ModelRecord, ModelRegistry, key_variable
 
 DEFAULT_BASE_URLS: dict[str, str] = {
@@ -85,6 +85,16 @@ class Attempt:
             "cost_usd": self.cost_usd,
             "usage_estimated": self.usage_estimated,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingResult:
+    """Vectors for a batch of texts, with the cost of producing them."""
+
+    vectors: list[list[float]]
+    model: str
+    tokens: int
+    cost_usd: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +244,73 @@ class Gateway:
                         attempts=tuple(attempts),
                     )
         raise GatewayExhaustedError(self._exhausted_message(attempts, skipped), attempts)
+
+    def embed(self, texts: Sequence[str], *, model: str | None = None) -> EmbeddingResult:
+        """Embed texts with the configured embedding model, with retries and cost."""
+        settings = self._settings()
+        name = (model or settings.embedding_model).strip()
+        if not name:
+            raise UnknownModelError(
+                "no embedding model is configured; set embedding_model or use the local embedder"
+            )
+        record = self._registry.require(name)
+        if record.kind != "embedding":
+            raise ModelUnavailableError(f"model {name!r} is not an embedding model")
+        if not record.enabled:
+            raise ModelUnavailableError(f"model {name!r} is disabled")
+        key = self._registry.key_for(record)
+        if key is None:
+            raise ModelUnavailableError(
+                f"model {name!r} has no key; set {key_variable(record.provider)}"
+            )
+        secrets.register_secret(key)
+        base_url = record.base_url or DEFAULT_BASE_URLS.get(record.provider, "")
+        if not base_url:
+            raise ModelUnavailableError(f"model {name!r} needs a base_url")
+        client = HttpEmbeddingModel(record.model_id, base_url, key, self._settings().llm_timeout_s)
+        attempts: list[Attempt] = []
+        for attempt_no in range(1, settings.llm_retries + 2):
+            started = self._clock()
+            try:
+                vectors, tokens = client.embed(list(texts))
+            except ProviderError as exc:
+                duration = (self._clock() - started) * 1000.0
+                attempts.append(
+                    self._failed(
+                        record, attempt_no, exc.kind, str(exc), duration, None, "embeddings", ""
+                    )
+                )
+                if attempt_no <= settings.llm_retries:
+                    self._sleep(settings.llm_retry_base_s * 2 ** (attempt_no - 1))
+                    continue
+                raise GatewayExhaustedError(
+                    f"embedding failed: {record.name} ({exc.kind}): {exc}", attempts
+                ) from exc
+            duration = (self._clock() - started) * 1000.0
+            cost = record.price(tokens, 0)
+            attempt = Attempt(
+                model=record.name,
+                provider=record.provider,
+                attempt=attempt_no,
+                status="ok",
+                duration_ms=duration,
+                tokens_in=tokens,
+                cost_usd=cost,
+            )
+            attempts.append(attempt)
+            self._calls.record(
+                model=record.name,
+                provider=record.provider,
+                status="ok",
+                attempt=attempt_no,
+                tokens_in=tokens,
+                cost_usd=cost,
+                duration_ms=duration,
+                assistant="embeddings",
+                request_text=f"{len(texts)} text(s)",
+            )
+            return EmbeddingResult(vectors=vectors, model=record.name, tokens=tokens, cost_usd=cost)
+        raise GatewayExhaustedError("embedding failed", attempts)
 
     def _chain(self, requested: str) -> tuple[list[ModelRecord], list[str]]:
         """Return usable models in order, and why any were skipped."""

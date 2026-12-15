@@ -212,6 +212,13 @@ VALIDATORS: dict[str, Validator] = {
     "llm_timeout_s": _number_at_least(1.0),
     "llm_fallback_on": _fallback_triggers,
     "llm_max_steps": _integer_at_least(1),
+    "embedding_model": _text,
+    "knowledge_chunk_size": _integer_at_least(200),
+    "knowledge_chunk_overlap": _integer_at_least(0),
+    "knowledge_top_k": _integer_at_least(1),
+    "knowledge_min_score": _number_at_least(0.0),
+    "knowledge_max_file_bytes": _integer_at_least(1024),
+    "knowledge_allowed_workspaces": _text_list,
 }
 
 

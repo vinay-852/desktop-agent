@@ -45,6 +45,7 @@ class ModelRecord:
     enabled: bool
     created_at: str
     updated_at: str
+    kind: str = "chat"
 
     def price(self, tokens_in: int, tokens_out: int) -> float:
         """Return the cost of one call in US dollars."""
@@ -80,16 +81,17 @@ class ModelRegistry:
         context_window: int = 0,
         strength: int = 3,
         enabled: bool = True,
+        kind: str = "chat",
     ) -> ModelRecord:
         """Register a model, rejecting duplicates and impossible values."""
-        self._validate(name, provider, model_id, input_price, output_price, strength)
+        self._validate(name, provider, model_id, input_price, output_price, strength, kind)
         now = utc_now_iso()
         with self._db.transaction() as conn:
             try:
                 conn.execute(
                     "INSERT INTO models (name, provider, model_id, base_url, input_price, "
-                    "output_price, context_window, strength, enabled, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "output_price, context_window, strength, enabled, kind, created_at, "
+                    "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         name.strip(),
                         provider.strip().lower(),
@@ -100,6 +102,7 @@ class ModelRegistry:
                         int(context_window),
                         int(strength),
                         1 if enabled else 0,
+                        kind,
                         now,
                         now,
                     ),
@@ -122,6 +125,7 @@ class ModelRegistry:
             "context_window",
             "strength",
             "enabled",
+            "kind",
         }
         unknown = set(changes) - allowed
         if unknown:
@@ -131,7 +135,8 @@ class ModelRegistry:
         input_price = float(changes.get("input_price", current.input_price))
         output_price = float(changes.get("output_price", current.output_price))
         strength = int(changes.get("strength", current.strength))
-        self._validate(name, provider, model_id, input_price, output_price, strength)
+        kind = str(changes.get("kind", current.kind))
+        self._validate(name, provider, model_id, input_price, output_price, strength, kind)
         assignments = ", ".join(f"{field} = ?" for field in changes)
         params = [int(value) if field == "enabled" else value for field, value in changes.items()]
         with self._db.transaction() as conn:
@@ -223,6 +228,7 @@ class ModelRegistry:
         input_price: float,
         output_price: float,
         strength: int,
+        kind: str = "chat",
     ) -> None:
         if not name or not name.strip():
             raise ValidationError("name must not be empty", field="name")
@@ -236,6 +242,8 @@ class ModelRegistry:
             raise ValidationError("prices cannot be negative", field="input_price")
         if not 1 <= strength <= 5:
             raise ValidationError("strength must be between 1 and 5", field="strength")
+        if kind not in ("chat", "embedding"):
+            raise ValidationError("kind must be chat or embedding", field="kind")
 
     @staticmethod
     def _record(row: Any) -> ModelRecord:
@@ -251,4 +259,5 @@ class ModelRegistry:
             enabled=bool(row["enabled"]),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            kind=row["kind"],
         )

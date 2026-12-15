@@ -19,6 +19,11 @@ from desktop_assistant.jobs.runner import JobRunner
 from desktop_assistant.jobs.scheduler import Scheduler
 from desktop_assistant.jobs.streams import EventHub
 from desktop_assistant.jobs.uploads import UploadService
+from desktop_assistant.knowledge.embeddings import GatewayEmbedder, HashingEmbedder
+from desktop_assistant.knowledge.indexer import Indexer
+from desktop_assistant.knowledge.retrieval import Retriever
+from desktop_assistant.knowledge.service import KnowledgeService
+from desktop_assistant.knowledge.store import KnowledgeStore
 from desktop_assistant.llm import CallLog, Gateway, ModelRegistry
 from desktop_assistant.services import Services
 
@@ -59,7 +64,24 @@ class Runtime:
             settings_provider,
             recorder=recorder,
         )
-        self.assistants = build_assistants(self.gateway, services, settings_provider)
+        settings = settings_provider()
+        self.embedder = (
+            GatewayEmbedder(self.gateway, settings.embedding_model)
+            if settings.embedding_model
+            else HashingEmbedder()
+        )
+        self.knowledge_store = KnowledgeStore(services.storage.db)
+        self.knowledge = KnowledgeService(
+            self.knowledge_store,
+            Indexer(self.knowledge_store, services.files, self.embedder, settings_provider),
+            Retriever(self.knowledge_store, self.embedder, settings_provider),
+            self.gateway,
+            settings_provider,
+        )
+        services.knowledge = self.knowledge
+        self.assistants = build_assistants(
+            self.gateway, services, settings_provider, self.knowledge
+        )
         services.bus.subscribe(self._on_change)
 
     @classmethod

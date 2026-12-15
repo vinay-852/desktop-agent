@@ -122,6 +122,24 @@ llm_fallback_on = ["timeout", "rate_limit", "server_error", "auth", "connection"
 # How many think/act steps an assistant may take before it must answer.
 llm_max_steps = 4
 
+# Knowledge and retrieval (used from milestone 6) ------------------------------
+
+# Name of a model in the registry with kind = "embedding". Empty means the local
+# hashing embedder, which needs no provider and no key.
+embedding_model = ""
+
+# Chunking, retrieval depth and the score below which an answer is "not found".
+knowledge_chunk_size = 1200
+knowledge_chunk_overlap = 200
+knowledge_top_k = 6
+knowledge_min_score = 0.01
+
+# Largest file the indexer will read.
+knowledge_max_file_bytes = 5000000
+
+# Workspaces document assistants may read. Empty means every configured workspace.
+knowledge_allowed_workspaces = []
+
 # api_token is deliberately NOT a file setting: it is env-only (DA_API_TOKEN).
 # llm_api_key is deliberately NOT a file setting: it is env-only (DA_LLM_API_KEY).
 # data_dir is deliberately NOT a file setting: choose it with DA_DATA_DIR or --data-dir.

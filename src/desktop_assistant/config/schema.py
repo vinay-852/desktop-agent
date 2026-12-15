@@ -51,6 +51,13 @@ class Settings:
         default_factory=lambda: ["timeout", "rate_limit", "server_error", "auth", "connection"]
     )
     llm_max_steps: int = 4
+    embedding_model: str = ""
+    knowledge_chunk_size: int = 1200
+    knowledge_chunk_overlap: int = 200
+    knowledge_top_k: int = 6
+    knowledge_min_score: float = 0.01
+    knowledge_max_file_bytes: int = 5_000_000
+    knowledge_allowed_workspaces: list[str] = field(default_factory=list)
 
     @classmethod
     def field_names(cls) -> frozenset[str]:
@@ -89,6 +96,7 @@ RESTART_REQUIRED: frozenset[str] = frozenset(
         "workspaces",
         "hook_urls",
         "workers",
+        "embedding_model",
     }
 )
 

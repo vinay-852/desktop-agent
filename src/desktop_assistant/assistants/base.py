@@ -46,6 +46,8 @@ class AssistantReply:
     cost_usd: float
     attempts: list[dict[str, Any]] = field(default_factory=list)
     tools_used: list[str] = field(default_factory=list)
+    sources: list[dict[str, Any]] = field(default_factory=list)
+    conflicts: list[dict[str, Any]] = field(default_factory=list)
 
 
 JSON_CONTRACT = (
@@ -122,18 +124,9 @@ class Assistant:
             for stored in self._services.conversations.messages(conversation.id, limit=30)
         ]
         self._services.conversations.add_message(conversation.id, role="user", content=message)
-        state: AgentState = {
-            "messages": [*history, HumanMessage(content=message)],
-            "steps": 0,
-            "action": None,
-            "reply": None,
-            "tools_used": [],
-            "model": model,
-            "conversation_id": conversation.id,
-        }
-        final = self._graph.invoke(state)
-        completion: Completion | None = final.get("completion")
-        answer = final.get("reply") or (completion.text if completion else "")
+        answer, completion, tools_used, extra = self._answer(
+            message, history, conversation.id, model
+        )
         self._services.conversations.add_message(conversation.id, role="assistant", content=answer)
         return AssistantReply(
             reply=answer,
@@ -143,8 +136,32 @@ class Assistant:
             tokens_out=completion.tokens_out if completion else 0,
             cost_usd=completion.cost_usd if completion else 0.0,
             attempts=[attempt.to_dict() for attempt in completion.attempts] if completion else [],
-            tools_used=list(final.get("tools_used") or []),
+            tools_used=tools_used,
+            sources=list(extra.get("sources") or []),
+            conflicts=list(extra.get("conflicts") or []),
         )
+
+    def _answer(
+        self,
+        message: str,
+        history: list[BaseMessage],
+        conversation_id: str,
+        model: str | None,
+    ) -> tuple[str, Completion | None, list[str], dict[str, Any]]:
+        """Produce one answer; subclasses can replace the graph with another strategy."""
+        state: AgentState = {
+            "messages": [*history, HumanMessage(content=message)],
+            "steps": 0,
+            "action": None,
+            "reply": None,
+            "tools_used": [],
+            "model": model,
+            "conversation_id": conversation_id,
+        }
+        final = self._graph.invoke(state)
+        completion: Completion | None = final.get("completion")
+        answer = final.get("reply") or (completion.text if completion else "")
+        return answer, completion, list(final.get("tools_used") or []), {}
 
     def system_prompt(self) -> str:
         """Build the system prompt, including tools and recent memories."""
@@ -291,14 +308,19 @@ def build_assistants(
     gateway: Gateway,
     services: Services,
     settings_provider: Callable[[], Settings] | None = None,
+    knowledge: Any = None,
 ) -> dict[str, Assistant]:
-    """Return every built-in assistant by name."""
-    built = (
+    """Return every built-in assistant by name, including the document ones."""
+    built: list[Assistant] = [
         ChatAssistant(gateway, services, settings_provider),
         PersonalAssistant(gateway, services, settings_provider),
         CalendarAssistant(gateway, services, settings_provider),
         TaskAssistant(gateway, services, settings_provider),
-    )
+    ]
+    if knowledge is not None:
+        from desktop_assistant.knowledge.assistants import build_knowledge_assistants
+
+        built.extend(build_knowledge_assistants(gateway, services, knowledge, settings_provider))
     return {assistant.name: assistant for assistant in built}
 
 
@@ -309,6 +331,12 @@ def catalogue() -> list[dict[str, Any]]:
         {"name": "personal", "description": PersonalAssistant.description},
         {"name": "calendar", "description": CalendarAssistant.description},
         {"name": "task", "description": TaskAssistant.description},
+        {"name": "documents", "description": "Answers questions from your indexed files."},
+        {
+            "name": "research",
+            "description": "Answers across documents and surfaces contradictions.",
+        },
+        {"name": "table", "description": "Answers questions about an indexed CSV or TSV."},
     ]
 
 

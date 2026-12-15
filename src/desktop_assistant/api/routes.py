@@ -136,6 +136,25 @@ def build_router(services: Services, settings: Settings) -> Router:
     router.add("GET", "/api/v1/conversations/{conversation_id}/messages", _conversation_messages)
     router.add("GET", "/api/v1/assistants", _list_assistants)
     router.add("POST", "/api/v1/assistants/{assistant}/messages", _assistant_message)
+
+    router.add("POST", "/api/v1/index/scan", _index_scan)
+    router.add("POST", "/api/v1/index/rebuild", _index_rebuild)
+    router.add("POST", "/api/v1/index/repair", _index_repair)
+    router.add("GET", "/api/v1/index", _index_status)
+    router.add("GET", "/api/v1/documents", _list_documents)
+    router.add("GET", "/api/v1/documents/{document_id}", _get_document)
+    router.add("POST", "/api/v1/knowledge/search", _knowledge_search)
+    router.add("POST", "/api/v1/knowledge/ask", _knowledge_ask)
+    router.add("GET", "/api/v1/contradictions", _contradictions)
+    router.add(
+        "POST",
+        "/api/v1/contradictions/{contradiction_id}/dismiss",
+        _dismiss_contradiction,
+    )
+    router.add("GET", "/api/v1/eval/questions", _eval_questions)
+    router.add("POST", "/api/v1/eval/questions", _add_eval_question)
+    router.add("POST", "/api/v1/eval/run", _eval_run)
+    router.add("GET", "/api/v1/eval/runs", _eval_runs)
     return router
 
 
@@ -942,5 +961,201 @@ def _assistant_message(request: Request, params: dict[str, str], app: Applicatio
             },
             "attempts": reply.attempts,
             "tools_used": reply.tools_used,
+            "sources": reply.sources,
+            "conflicts": reply.conflicts,
         }
     )
+
+
+def _workspace_arg(runtime: Any, body: dict[str, Any]) -> str:
+    workspace = str(body.get("workspace", "")).strip()
+    if workspace not in runtime.settings_provider().workspaces:
+        raise ApiError(
+            400,
+            "unknown_workspace",
+            f"workspace {workspace!r} is not configured",
+            details={"field": "workspace"},
+        )
+    return workspace
+
+
+def _index_scan(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"workspace", "path"})
+    workspace = _workspace_arg(runtime, body)
+    job = runtime.queue.enqueue(
+        "index.folder",
+        {"workspace": workspace, "path": str(body.get("path", ""))},
+        priority=5,
+    )
+    return Response.json({"job_id": job.id, "status_url": f"/api/v1/jobs/{job.id}"}, 202)
+
+
+def _index_rebuild(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"workspace"})
+    workspace = _workspace_arg(runtime, body)
+    job = runtime.queue.enqueue("index.rebuild", {"workspace": workspace}, priority=4)
+    return Response.json({"job_id": job.id}, 202)
+
+
+def _index_repair(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json(runtime.knowledge.repair())
+
+
+def _index_status(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    return Response.json(runtime.knowledge.status(request.query_one("workspace")))
+
+
+def _list_documents(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    documents = runtime.knowledge_store.list_documents(
+        workspace=request.query_one("workspace"),
+        status=request.query_one("status"),
+        limit=int_query(request, "limit", 200, 1, 500),
+    )
+    return Response.json(
+        {
+            "items": [
+                {
+                    "id": document.id,
+                    "workspace": document.workspace,
+                    "path": document.path,
+                    "title": document.title,
+                    "kind": document.kind,
+                    "status": document.status,
+                    "chunks": document.chunk_count,
+                    "error": document.error,
+                    "indexed_at": document.indexed_at,
+                }
+                for document in documents
+            ],
+            "count": len(documents),
+        }
+    )
+
+
+def _get_document(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    document = runtime.knowledge_store.get_document(params["document_id"])
+    if document is None:
+        raise NotFoundError("document", params["document_id"])
+    return Response.json(
+        {
+            "id": document.id,
+            "workspace": document.workspace,
+            "path": document.path,
+            "title": document.title,
+            "kind": document.kind,
+            "status": document.status,
+            "chunks": document.chunk_count,
+            "error": document.error,
+            "indexed_at": document.indexed_at,
+        }
+    )
+
+
+def _knowledge_search(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"question", "workspace", "k"})
+    question = body.get("question")
+    if not isinstance(question, str) or not question.strip():
+        raise ApiError(
+            400, "invalid_request", "question is required", details={"field": "question"}
+        )
+    results = runtime.knowledge.search(
+        question,
+        workspace=body.get("workspace"),
+        k=body.get("k"),
+    )
+    return Response.json({"items": [item.to_dict() for item in results], "count": len(results)})
+
+
+def _knowledge_ask(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"question", "workspace", "k", "model", "conflicts"})
+    question = body.get("question")
+    if not isinstance(question, str) or not question.strip():
+        raise ApiError(
+            400, "invalid_request", "question is required", details={"field": "question"}
+        )
+    answer = runtime.knowledge.ask(
+        question,
+        workspace=body.get("workspace"),
+        k=body.get("k"),
+        model=body.get("model"),
+        check_conflicts=bool(body.get("conflicts", False)),
+    )
+    completion = answer.completion
+    return Response.json(
+        {
+            "reply": answer.text,
+            "found": answer.found,
+            "sources": answer.sources,
+            "conflicts": answer.conflicts,
+            "usage": {
+                "model": completion.model if completion else "",
+                "tokens_in": completion.tokens_in if completion else 0,
+                "tokens_out": completion.tokens_out if completion else 0,
+                "cost_usd": completion.cost_usd if completion else 0.0,
+            },
+        }
+    )
+
+
+def _contradictions(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    items = runtime.knowledge.contradictions(request.query_one("status", "open") or "open")
+    return Response.json({"items": items, "count": len(items)})
+
+
+def _dismiss_contradiction(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    try:
+        contradiction_id = int(params["contradiction_id"])
+    except ValueError as exc:
+        raise ApiError(400, "invalid_request", "id must be a number") from exc
+    if not runtime.knowledge.dismiss_contradiction(contradiction_id):
+        raise NotFoundError("contradiction", params["contradiction_id"])
+    return Response.empty(204)
+
+
+def _eval_questions(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    items = runtime.knowledge.eval_questions()
+    return Response.json({"items": items, "count": len(items)})
+
+
+def _add_eval_question(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"question", "expected_paths"})
+    expected = body.get("expected_paths")
+    if not isinstance(expected, list) or not all(isinstance(item, str) for item in expected):
+        raise ApiError(
+            400,
+            "invalid_request",
+            "expected_paths must be a list of paths",
+            details={"field": "expected_paths"},
+        )
+    question_id = runtime.knowledge.add_eval_question(str(body.get("question", "")), expected)
+    return Response.json({"id": question_id}, 201)
+
+
+def _eval_run(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"k"})
+    return Response.json(runtime.knowledge.eval_run(k=body.get("k")))
+
+
+def _eval_runs(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    runs = runtime.knowledge.eval_runs(limit=int_query(request, "limit", 20, 1, 100))
+    return Response.json({"items": runs, "count": len(runs)})

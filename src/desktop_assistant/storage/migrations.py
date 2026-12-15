@@ -493,6 +493,122 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE models",
         ),
     ),
+    Migration(
+        version=6,
+        name="knowledge documents, chunks and evaluation",
+        up=(
+            "ALTER TABLE models ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'",
+            "CREATE INDEX idx_models_kind ON models(kind)",
+            """
+            CREATE TABLE documents (
+                id TEXT PRIMARY KEY,
+                workspace TEXT NOT NULL,
+                path TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL DEFAULT 'text',
+                content_hash TEXT NOT NULL DEFAULT '',
+                size INTEGER NOT NULL DEFAULT 0,
+                mtime TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'indexed'
+                    CHECK (status IN ('indexed', 'skipped', 'error')),
+                error TEXT,
+                chunk_count INTEGER NOT NULL DEFAULT 0,
+                indexed_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE UNIQUE INDEX idx_documents_path ON documents(workspace, path)",
+            "CREATE INDEX idx_documents_status ON documents(status)",
+            """
+            CREATE TABLE chunks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                ordinal INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                start_offset INTEGER NOT NULL DEFAULT 0,
+                end_offset INTEGER NOT NULL DEFAULT 0,
+                embedding TEXT,
+                embedding_model TEXT NOT NULL DEFAULT '',
+                tokens INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_chunks_document ON chunks(document_id, ordinal)",
+            """
+            CREATE VIRTUAL TABLE chunks_fts USING fts5(
+                text, content='chunks', content_rowid='id', tokenize='porter unicode61'
+            )
+            """,
+            """
+            CREATE TRIGGER chunks_fts_insert AFTER INSERT ON chunks BEGIN
+                INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+            END
+            """,
+            """
+            CREATE TRIGGER chunks_fts_delete AFTER DELETE ON chunks BEGIN
+                INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+            END
+            """,
+            """
+            CREATE TRIGGER chunks_fts_update AFTER UPDATE ON chunks BEGIN
+                INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+                INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+            END
+            """,
+            """
+            CREATE TABLE contradictions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                question TEXT NOT NULL,
+                document_a TEXT NOT NULL,
+                chunk_a INTEGER NOT NULL,
+                document_b TEXT NOT NULL,
+                chunk_b INTEGER NOT NULL,
+                explanation TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open'
+                    CHECK (status IN ('open', 'dismissed')),
+                created_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_contradictions_status ON contradictions(status)",
+            """
+            CREATE TABLE eval_questions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                question TEXT NOT NULL,
+                expected_paths TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE eval_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ran_at TEXT NOT NULL,
+                k INTEGER NOT NULL,
+                questions INTEGER NOT NULL,
+                recall REAL NOT NULL,
+                mrr REAL NOT NULL,
+                details TEXT NOT NULL DEFAULT '[]'
+            )
+            """,
+        ),
+        down=(
+            "DROP TABLE eval_runs",
+            "DROP TABLE eval_questions",
+            "DROP INDEX idx_contradictions_status",
+            "DROP TABLE contradictions",
+            "DROP TRIGGER chunks_fts_update",
+            "DROP TRIGGER chunks_fts_delete",
+            "DROP TRIGGER chunks_fts_insert",
+            "DROP TABLE chunks_fts",
+            "DROP INDEX idx_chunks_document",
+            "DROP TABLE chunks",
+            "DROP INDEX idx_documents_status",
+            "DROP INDEX idx_documents_path",
+            "DROP TABLE documents",
+            "DROP INDEX idx_models_kind",
+            "ALTER TABLE models DROP COLUMN kind",
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

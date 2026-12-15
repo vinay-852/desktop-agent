@@ -4,10 +4,11 @@ A local-first backend for a desktop assistant. Everything runs on your machine: 
 logging, run traces, stored records and (from later milestones) model calls stay in a local data
 directory, and secrets are read from the environment only. This repository delivers milestones
 **M1 (foundation)**, **M2 (data layer)**, **M3 (service layer and local API)**, **M4 (concurrent
-work, streaming and background jobs)** and **M5 (LLM gateway and first agents)**: layered
-configuration, structured logging, local observability, a SQLite data layer with history and search,
-a service layer, a loopback HTTP API with an offline explorer, a durable job queue, and a model
-gateway with LangChain/LangGraph assistants. The runtime is standard library except for
+work, streaming and background jobs)**, **M5 (LLM gateway and first agents)** and **M6 (knowledge
+and RAG)**: layered configuration, structured logging, local observability, a SQLite data layer with
+history and search, a service layer, a loopback HTTP API with an offline explorer, a durable job
+queue, a model gateway with LangChain/LangGraph assistants, and a local document index with hybrid
+retrieval and cited answers. The runtime is standard library except for
 `langchain-core` and `langgraph`; the only network calls are to the model provider the user
 configures, from the gateway, and every key is read from the environment.
 
@@ -83,6 +84,13 @@ The config file is searched in this order, first match wins:
 | `llm_timeout_s`                | `60.0`    | Timeout for one model call          |
 | `llm_fallback_on`              | `timeout, rate_limit, server_error, auth, connection` | Failures that trigger a fallback |
 | `llm_max_steps`                | `4`       | Think/act steps per assistant turn  |
+| `embedding_model`              | `""`      | Registered embedding model; empty = local hashing |
+| `knowledge_chunk_size`         | `1200`    | Characters per passage              |
+| `knowledge_chunk_overlap`      | `200`     | Overlap between passages            |
+| `knowledge_top_k`              | `6`       | Passages retrieved per question     |
+| `knowledge_min_score`          | `0.01`    | Below this an answer is "not found" |
+| `knowledge_max_file_bytes`     | `5000000` | Largest file indexed                |
+| `knowledge_allowed_workspaces` | `[]`      | Workspaces document assistants may read |
 | `llm_model`                    | `""`      | Provider model name, from M5        |
 | `llm_base_url`                 | `""`      | Optional OpenAI-compatible base URL |
 
@@ -167,6 +175,34 @@ curl -X POST -H "Authorization: Bearer $DA_API_TOKEN" -H 'Content-Type: applicat
 
 Every attempt — including failed and abandoned ones — is a row in the call log with tokens, cost and
 duration; `GET /api/v1/costs` sums them, `GET /api/v1/llm/calls` shows the detail.
+
+## Knowledge and RAG
+
+Point the assistant at a workspace and it indexes the text, Markdown, JSON, CSV/TSV and HTML inside
+it, one document at a time, in the background. Files are hashed, so a second run only processes what
+changed; a deleted file is removed from the index; a crash costs one document, not the folder.
+
+```bash
+desktop-assistant kb index workspace
+desktop-assistant kb status                 # documents, chunks, FTS health
+desktop-assistant kb search "van booked"    # ranked passages with the reasons
+desktop-assistant kb ask "when is the van booked?"   # answer with numbered sources
+desktop-assistant kb eval-add "when is the van booked?" --path notes/van.md
+desktop-assistant kb eval                   # recall@k and MRR, stored per run
+```
+
+Retrieval fuses FTS5 keyword search with vector similarity (local hashing by default, a registered
+embedding model when configured), re-ranks with deterministic bonuses, and explains every result:
+keyword rank, semantic rank, similarity, phrase and title bonuses. Semantic candidates below a floor
+are discarded, so a keyword miss cannot become a fake hit.
+
+The workspace boundary is enforced twice: indexing never leaves the configured folders, and every
+query filters by an allow-list. If nothing clears the score gate, the answer is "not found" and no
+model is called. Answers cite passages by number and return them as structured sources.
+
+Two documents that disagree are surfaced, not silently resolved: the top passages from different
+files are compared, and a contradiction is stored for review at `/api/v1/contradictions`. PDFs and
+images are recorded as skipped with a reason; OCR is out of scope.
 
 ## Background work
 
@@ -298,7 +334,8 @@ desktop-agent/
 ├── config/config.example.toml   # documented example configuration
 ├── docs/                        # milestone plans and ADRs
 ├── src/desktop_assistant/       # the package (config/, observability/, storage/,
-│                                # services/, api/, jobs/, llm/, assistants/) + runtime.py
+│                                # services/, api/, jobs/, llm/, assistants/,
+│                                # knowledge/) + runtime.py
 ├── tests/                       # pytest suite, all against temporary data
 ├── .env.example                 # documented environment placeholders
 ├── pyproject.toml               # packaging, pytest and ruff configuration
@@ -324,7 +361,7 @@ data directory and a temporary database; no test touches real user data.
 | M3        | done        |
 | M4        | done        |
 | M5        | done        |
-| M6        | not started |
+| M6        | done        |
 | M7        | not started |
 | M8        | not started |
 | M9        | not started |
@@ -335,4 +372,5 @@ history, search and retention. M3 covers the service layer, the loopback API, au
 idempotency, recurrence, limits, hooks and request traces. M4 covers the job queue, workers,
 schedules, streaming, resumable uploads, caching and job traces. M5 covers the model registry, the
 gateway with retries, fallback and cost accounting, and the chat, personal, calendar and task
-assistants. Later milestones are not started.
+assistants. M6 covers folder indexing, hybrid retrieval, cited answers, contradictions and the
+retrieval evaluation. Later milestones are not started.

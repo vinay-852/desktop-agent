@@ -7,6 +7,7 @@ never touch SQL or HTTP. Opening the facade also opens storage and applies migra
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from desktop_assistant.config import Settings
 from desktop_assistant.services.calendar import CalendarService
@@ -33,6 +34,8 @@ class Services:
         self.conversations = ConversationService(storage, self.bus)
         self.memories = MemoryService(storage, self.bus)
         self.files = FileService(settings.workspaces)
+        # Set by Runtime once the gateway exists; keeps the job handler independent.
+        self.knowledge: Any = None
 
     @classmethod
     def open(cls, data_dir: Path, settings: Settings) -> Services:
