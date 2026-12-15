@@ -13,7 +13,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
@@ -91,7 +91,20 @@ class Response:
         return cls(status, b"", dict(headers or {}))
 
 
-Handler = Callable[[Request, dict[str, str], "Application"], Response]
+@dataclass(frozen=True)
+class StreamResponse:
+    """A response that is written to the client bit by bit.
+
+    ``events`` yields already-encoded chunks (Server-Sent Events). Closing the
+    connection closes the iterator, which is how a client stops a running stream.
+    """
+
+    status: int
+    headers: Mapping[str, str]
+    events: Iterator[bytes]
+
+
+Handler = Callable[[Request, dict[str, str], "Application"], Response | StreamResponse]
 
 
 class Router:
@@ -162,17 +175,26 @@ class Application:
         recorder: Any = None,
         clock: Callable[[], float] | None = None,
         rate_limiter: RateLimiter | None = None,
+        runtime: Any = None,
+        settings_provider: Callable[[], Settings] | None = None,
     ) -> None:
         """Wire the application to its services, settings and optional recorder."""
         self.services = services
-        self.settings = settings
+        self._fixed_settings = settings
+        self._settings_provider = settings_provider
+        self.runtime = runtime
         self.router = router
         self._recorder = recorder
         self._clock = clock or time.monotonic
         self._limiter = rate_limiter
         self._idempotency = IdempotencyStore(services.storage)
 
-    def handle(self, request: Request) -> Response:
+    @property
+    def settings(self) -> Settings:
+        """Return the current settings, so live reload reaches the API."""
+        return self._settings_provider() if self._settings_provider else self._fixed_settings
+
+    def handle(self, request: Request) -> Response | StreamResponse:
         """Run one request through the pipeline and never raise."""
         request_id = uuid4().hex[:12]
         started = self._clock()
@@ -198,6 +220,7 @@ class Application:
                 route=request.path,
                 request_id=request_id,
                 client=request.client,
+                streaming=isinstance(response, StreamResponse),
             )
         logger.info(
             "%s %s -> %s (%.1f ms) %s",
@@ -207,9 +230,11 @@ class Application:
             duration_ms,
             request_id,
         )
+        if isinstance(response, StreamResponse):
+            return StreamResponse(response.status, headers, response.events)
         return Response(response.status, response.body, headers)
 
-    def _dispatch(self, request: Request, request_id: str) -> Response:
+    def _dispatch(self, request: Request, request_id: str) -> Response | StreamResponse:
         self._check_host(request)
         self._check_origin(request)
         self._check_size(request)

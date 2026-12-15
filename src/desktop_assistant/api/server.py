@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from desktop_assistant.api.app import Application, Request
+from desktop_assistant.api.app import Application, Request, StreamResponse
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +34,9 @@ class _Handler(BaseHTTPRequestHandler):
             client=self.client_address[0],
         )
         response = application.handle(request)
+        if isinstance(response, StreamResponse):
+            self._stream(response)
+            return
         payload = b"" if self.command == "HEAD" else response.body
         self.send_response(response.status)
         for name, value in response.headers.items():
@@ -45,6 +48,26 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if payload:
             self.wfile.write(payload)
+
+    def _stream(self, response: StreamResponse) -> None:
+        """Write a streaming response until the client or the stream stops."""
+        self.send_response(response.status)
+        for name, value in response.headers.items():
+            self.send_header(name, value)
+        # No Content-Length: the body ends when the connection closes.
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            for chunk in response.events:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            close = getattr(response.events, "close", None)
+            if close is not None:
+                close()
 
     do_GET = _serve
     do_POST = _serve

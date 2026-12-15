@@ -48,6 +48,7 @@ from desktop_assistant.logging_setup import configure_logging, get_logger
 from desktop_assistant.observability import Recorder, configure_recorder, latest_run_id
 from desktop_assistant.observability.run import EVENTS_FILE, SUMMARY_FILE
 from desktop_assistant.paths import ensure_data_dir, logs_dir, observability_root, resolve_data_dir
+from desktop_assistant.runtime import Runtime
 from desktop_assistant.services import Services
 from desktop_assistant.storage import Storage
 from desktop_assistant.storage.retention import RetentionPolicy
@@ -143,7 +144,44 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_db_commands(commands, global_flags)
     _add_api_commands(commands, global_flags)
+    _add_jobs_commands(commands, global_flags)
     return parser
+
+
+def _add_jobs_commands(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    global_flags: argparse.ArgumentParser,
+) -> None:
+    """Register the ``jobs`` command group."""
+    jobs = commands.add_parser(
+        "jobs",
+        parents=[global_flags],
+        help="inspect and drive the background job queue",
+    )
+    job_commands = jobs.add_subparsers(dest="jobs_command", metavar="command", required=True)
+    listing = job_commands.add_parser(
+        "list", parents=[global_flags], help="list jobs, newest first"
+    )
+    listing.add_argument(
+        "--status", choices=["queued", "running", "succeeded", "failed", "dead", "cancelled"]
+    )
+    listing.add_argument("--kind")
+    listing.add_argument("--limit", type=int, default=50)
+    job_commands.add_parser(
+        "stats", parents=[global_flags], help="counts per status and the oldest ready job"
+    )
+    retry = job_commands.add_parser(
+        "retry", parents=[global_flags], help="put a dead or failed job back in the queue"
+    )
+    retry.add_argument("job_id")
+    cancel = job_commands.add_parser(
+        "cancel", parents=[global_flags], help="cancel a queued or running job"
+    )
+    cancel.add_argument("job_id")
+    run = job_commands.add_parser(
+        "run", parents=[global_flags], help="run workers in the foreground until Ctrl-C"
+    )
+    run.add_argument("--with-scheduler", action="store_true", help="also fire scheduled jobs")
 
 
 def _add_api_commands(
@@ -288,6 +326,8 @@ def _dispatch(args: argparse.Namespace) -> int:
     manager = configure_settings_manager(config_file=config_file, cli_overrides=overrides)
     if args.command == "api":
         return _cmd_api(manager, args)
+    if args.command == "jobs":
+        return _cmd_jobs(manager, args)
     if args.command == "db":
         return _cmd_db(manager, args)
     if args.config_command == "show":
@@ -567,16 +607,20 @@ def _api_serve(manager: SettingsManager, port: int | None) -> int:
         meta={"component": "api"},
     )
     configure_logging(settings, recorder.run.run_id)
-    services = Services.open(settings.data_dir, settings)
+    runtime = Runtime.open(settings.data_dir, lambda: manager.settings, recorder=recorder)
     application = Application(
-        services,
+        runtime.services,
         settings,
-        build_router(services, settings),
+        build_router(runtime.services, settings),
         recorder=recorder,
+        runtime=runtime,
+        settings_provider=lambda: manager.settings,
     )
     server = ApiServer(application, settings.api_host, port or settings.api_port)
+    runtime.start()
     print(f"listening on {server.url} (loopback only)")
     print(f"explorer: {server.url}/")
+    print(f"workers: {settings.workers}; queue: {runtime.queue.stats()['total']} job(s)")
     print("token: export DA_API_TOKEN=<token>  (run 'desktop-assistant api token')")
     try:
         server.serve_forever()
@@ -584,7 +628,7 @@ def _api_serve(manager: SettingsManager, port: int | None) -> int:
         pass
     finally:
         server.stop()
-        services.close()
+        runtime.close()
         recorder.close()
     return 0
 
@@ -829,4 +873,64 @@ def _db_retention(manager: SettingsManager, storage: Storage, *, apply: bool) ->
         print(f"{verb} {action.count} {action.description}")
     if not apply:
         print("nothing was erased; run with --apply to erase")
+    return 0
+
+
+def _cmd_jobs(manager: SettingsManager, args: argparse.Namespace) -> int:
+    """Inspect the queue, retry or cancel a job, or run workers in the foreground."""
+    command = args.jobs_command
+    if command == "run":
+        return _jobs_run(manager, with_scheduler=args.with_scheduler)
+    runtime = Runtime.open(manager.data_dir, lambda: manager.settings)
+    try:
+        if command == "list":
+            jobs = runtime.queue.list(status=args.status, kind=args.kind, limit=max(1, args.limit))
+            for job in jobs:
+                print(
+                    f"{job.id}  {job.status:<9} {job.kind:<15} "
+                    f"attempt {job.attempts}/{job.max_attempts}  {job.created_at}"
+                )
+            if not jobs:
+                print("no jobs")
+            return 0
+        if command == "stats":
+            stats = runtime.queue.stats()
+            print(f"total: {stats['total']}")
+            for status, count in stats["counts"].items():
+                print(f"  {status:<9} {count}")
+            print(f"oldest ready: {stats['oldest_ready'] or 'none'}")
+            return 0
+        if command == "retry":
+            job = runtime.queue.retry(args.job_id)
+            print(f"requeued {job.id} ({job.kind})")
+            return 0
+        job = runtime.queue.cancel(args.job_id)
+        print(f"cancel requested for {job.id} ({job.status})")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _jobs_run(manager: SettingsManager, *, with_scheduler: bool) -> int:
+    """Run workers in the foreground so their output and traces are visible."""
+    recorder = configure_recorder(
+        manager.data_dir,
+        enabled=manager.settings.observability_enabled,
+        meta={"component": "jobs"},
+    )
+    configure_logging(manager.settings, recorder.run.run_id)
+    runtime = Runtime.open(manager.data_dir, lambda: manager.settings, recorder=recorder)
+    runtime.queue.recover_expired()
+    runtime.runner.start()
+    if with_scheduler:
+        runtime.scheduler.start()
+    print(f"workers: {manager.settings.workers} (Ctrl-C to stop)")
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        runtime.close()
+        recorder.close()
     return 0

@@ -24,6 +24,8 @@ COMMANDS: tuple[list[str], ...] = (
     ["db", "migrate"],
     ["db", "search", "anything"],
     ["db", "retention"],
+    ["jobs", "stats"],
+    ["jobs", "list"],
     ["doctor"],
 )
 

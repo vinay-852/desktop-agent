@@ -181,3 +181,18 @@ def expand(
         if start + duration > window_start:
             occurrences.append(Occurrence(start=start, end=start + duration, original_start=start))
     return occurrences
+
+
+def next_occurrence(rule: RecurrenceRule, starts_at: datetime, after: datetime) -> datetime | None:
+    """Return the first occurrence strictly after ``after``, or ``None``."""
+    zone = _zone(rule.timezone)
+    local_start = starts_at.astimezone(zone)
+    for index, local in enumerate(_candidates(local_start, rule)):
+        start = _to_utc(local, zone)
+        if rule.count is not None and index >= rule.count:
+            return None
+        if rule.until is not None and start > rule.until:
+            return None
+        if start > after:
+            return start
+    return None

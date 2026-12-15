@@ -33,6 +33,15 @@ class Settings:
     rate_limit_per_minute: int = 600
     max_request_bytes: int = 1_048_576
     hook_urls: list[str] = field(default_factory=list)
+    workers: int = 2
+    job_max_attempts: int = 5
+    job_backoff_base_s: float = 5.0
+    job_backoff_max_s: float = 3600.0
+    job_lease_s: int = 60
+    max_upload_bytes: int = 104_857_600
+    scheduler_interval_s: float = 30.0
+    cache_ttl_s: int = 300
+    stream_keepalive_s: float = 15.0
 
     @classmethod
     def field_names(cls) -> frozenset[str]:
@@ -70,6 +79,7 @@ RESTART_REQUIRED: frozenset[str] = frozenset(
         "api_port",
         "workspaces",
         "hook_urls",
+        "workers",
     }
 )
 

@@ -320,6 +320,116 @@ MIGRATIONS: tuple[Migration, ...] = (
             "ALTER TABLE events DROP COLUMN series_id",
         ),
     ),
+    Migration(
+        version=4,
+        name="jobs, schedules, uploads and cache",
+        up=(
+            """
+            CREATE TABLE jobs (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                payload TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL DEFAULT 'queued'
+                    CHECK (status IN ('queued', 'running', 'succeeded', 'failed',
+                                      'dead', 'cancelled')),
+                priority INTEGER NOT NULL DEFAULT 0,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 5,
+                run_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT,
+                lease_expires_at TEXT,
+                worker_id TEXT,
+                cancel_requested INTEGER NOT NULL DEFAULT 0,
+                progress REAL NOT NULL DEFAULT 0,
+                result TEXT,
+                last_error TEXT,
+                idempotency_key TEXT
+            )
+            """,
+            "CREATE INDEX idx_jobs_ready ON jobs(status, run_at)",
+            "CREATE INDEX idx_jobs_kind ON jobs(kind)",
+            "CREATE UNIQUE INDEX idx_jobs_idempotency ON jobs(idempotency_key) "
+            "WHERE idempotency_key IS NOT NULL",
+            """
+            CREATE TABLE job_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                attempt INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                duration_ms REAL,
+                error TEXT
+            )
+            """,
+            "CREATE INDEX idx_job_runs_job ON job_runs(job_id, attempt)",
+            """
+            CREATE TABLE schedules (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                payload TEXT NOT NULL DEFAULT '{}',
+                priority INTEGER NOT NULL DEFAULT 0,
+                at TEXT,
+                rule TEXT,
+                timezone TEXT NOT NULL DEFAULT 'UTC',
+                next_run_at TEXT NOT NULL,
+                last_run_at TEXT,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                catch_up TEXT NOT NULL DEFAULT 'run_late'
+                    CHECK (catch_up IN ('run_late', 'drop', 'merge')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_schedules_due ON schedules(enabled, next_run_at)",
+            """
+            CREATE TABLE uploads (
+                id TEXT PRIMARY KEY,
+                workspace TEXT NOT NULL,
+                path TEXT NOT NULL,
+                declared_size INTEGER NOT NULL,
+                sha256 TEXT,
+                received INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'open'
+                    CHECK (status IN ('open', 'completed', 'cancelled')),
+                content_type TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT
+            )
+            """,
+            "CREATE INDEX idx_uploads_status ON uploads(status)",
+            """
+            CREATE TABLE cache_entries (
+                key TEXT PRIMARY KEY,
+                namespace TEXT NOT NULL DEFAULT '',
+                value TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_cache_expiry ON cache_entries(expires_at)",
+            "CREATE INDEX idx_cache_namespace ON cache_entries(namespace)",
+        ),
+        down=(
+            "DROP INDEX idx_cache_namespace",
+            "DROP INDEX idx_cache_expiry",
+            "DROP TABLE cache_entries",
+            "DROP INDEX idx_uploads_status",
+            "DROP TABLE uploads",
+            "DROP INDEX idx_schedules_due",
+            "DROP TABLE schedules",
+            "DROP INDEX idx_job_runs_job",
+            "DROP TABLE job_runs",
+            "DROP INDEX idx_jobs_idempotency",
+            "DROP INDEX idx_jobs_kind",
+            "DROP INDEX idx_jobs_ready",
+            "DROP TABLE jobs",
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

@@ -7,6 +7,7 @@ size-limited, and writes are atomic: a temporary file is renamed into place.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,7 +80,7 @@ class FileService:
             )
         return entries
 
-    def read(self, workspace: str, path: str) -> bytes:
+    def read(self, workspace: str, path: str, *, max_bytes: int | None = None) -> bytes:
         """Read one file, refusing oversized files."""
         target = self.resolve(workspace, path)
         if not target.exists():
@@ -87,7 +88,7 @@ class FileService:
         if not target.is_file():
             raise ValidationError("not a file", field="path")
         size = target.stat().st_size
-        if size > MAX_READ_BYTES:
+        if size > (MAX_READ_BYTES if max_bytes is None else max_bytes):
             raise ValidationError(f"file is larger than {MAX_READ_BYTES} bytes", field="path")
         return target.read_bytes()
 
@@ -108,6 +109,31 @@ class FileService:
         temporary.write_bytes(data)
         temporary.chmod(0o600)
         temporary.replace(target)
+        stat = target.stat()
+        return {
+            "name": target.name,
+            "path": str(target.relative_to(self._root(workspace))),
+            "size": stat.st_size,
+            "modified": datetime.fromtimestamp(stat.st_mtime, UTC)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z"),
+        }
+
+    def adopt(self, workspace: str, path: str, source: Path) -> dict[str, Any]:
+        """Move a finished upload into the workspace atomically.
+
+        Uploads have their own size limit, so this path does not apply the small
+        in-memory write limit; it still refuses anything outside the workspace.
+        """
+        target = self.resolve(workspace, path)
+        if target == self._root(workspace):
+            raise ValidationError("path must name a file", field="path")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f".{target.name}.{uuid4().hex[:8]}.tmp")
+        shutil.copyfile(source, temporary)
+        temporary.chmod(0o600)
+        temporary.replace(target)
+        source.unlink(missing_ok=True)
         stat = target.stat()
         return {
             "name": target.name,

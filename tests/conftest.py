@@ -23,6 +23,7 @@ from desktop_assistant.config import SettingsManager, reset_settings_manager
 from desktop_assistant.config.schema import Settings
 from desktop_assistant.logging_setup import get_logger
 from desktop_assistant.observability import configure_recorder, reset_recorder
+from desktop_assistant.runtime import Runtime
 from desktop_assistant.services import Services
 from desktop_assistant.storage import Storage
 from support.mocks import FakeClock, mock_server
@@ -163,16 +164,38 @@ def services(api_settings: Settings) -> Iterator[Services]:
 
 
 @pytest.fixture
-def app(services: Services, api_settings: Settings) -> Iterator[Application]:
-    """Build the API application in process, with a recorder writing to tmp_path."""
-    recorder = configure_recorder(api_settings.data_dir, meta={"component": "test"})
+def runtime(api_settings: Settings, data_dir: Path) -> Iterator[Runtime]:
+    """Open a full runtime (queue, uploads, cache) without starting workers."""
+    from dataclasses import replace
+
+    settings = replace(
+        api_settings,
+        workers=1,
+        job_backoff_base_s=0.01,
+        job_backoff_max_s=0.02,
+        job_lease_s=5,
+        scheduler_interval_s=1.0,
+        stream_keepalive_s=0.2,
+    )
+    recorder = configure_recorder(data_dir, meta={"component": "test"})
+    opened = Runtime.open(data_dir, lambda: settings, recorder)
     try:
-        yield Application(
-            services,
-            api_settings,
-            build_router(services, api_settings),
-            recorder=recorder,
-        )
+        yield opened
     finally:
+        opened.close()
         recorder.close()
         reset_recorder()
+
+
+@pytest.fixture
+def app(runtime: Runtime) -> Application:
+    """Build the API application in process over the test runtime."""
+    settings = runtime.settings_provider()
+    return Application(
+        runtime.services,
+        settings,
+        build_router(runtime.services, settings),
+        recorder=runtime.recorder,
+        runtime=runtime,
+        settings_provider=runtime.settings_provider,
+    )

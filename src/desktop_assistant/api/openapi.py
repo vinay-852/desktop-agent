@@ -350,6 +350,132 @@ def openapi_document() -> dict[str, Any]:
                 "responses": _responses(),
             }
         },
+        "/api/v1/jobs": {
+            "get": {
+                "summary": "List background jobs",
+                "parameters": [
+                    _query_param("status"),
+                    _query_param("kind"),
+                    _query_param("limit"),
+                ],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/jobs/{job_id}": {
+            "get": {
+                "summary": "Read a job and its attempts",
+                "parameters": [_path_param("job_id")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/jobs/{job_id}/cancel": {
+            "post": {
+                "summary": "Cancel a queued or running job",
+                "parameters": [_path_param("job_id")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/jobs/{job_id}/retry": {
+            "post": {
+                "summary": "Requeue a dead or failed job",
+                "parameters": [_path_param("job_id")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/jobs/{job_id}/events": {
+            "get": {
+                "summary": "Live progress for one job (Server-Sent Events)",
+                "parameters": [_path_param("job_id")],
+                "responses": {"200": {"description": "text/event-stream"}},
+            }
+        },
+        "/api/v1/streams": {
+            "post": {
+                "summary": "Start a streamed answer and get its events URL",
+                "responses": _responses("202"),
+            }
+        },
+        "/api/v1/events": {
+            "get": {
+                "summary": "One live feed for all background work (Server-Sent Events)",
+                "responses": {"200": {"description": "text/event-stream"}},
+            }
+        },
+        "/api/v1/queue": {
+            "get": {"summary": "Queue counts, workers and pause state", "responses": _responses()}
+        },
+        "/api/v1/queue/pause": {
+            "post": {"summary": "Pause one kind, or everything", "responses": _responses()}
+        },
+        "/api/v1/queue/resume": {
+            "post": {"summary": "Resume one kind, or everything", "responses": _responses()}
+        },
+        "/api/v1/uploads": {
+            "post": {
+                "summary": "Open a resumable upload",
+                "responses": _responses("201"),
+            }
+        },
+        "/api/v1/uploads/{upload_id}": {
+            "get": {
+                "summary": "Read upload state and the next offset",
+                "parameters": [_path_param("upload_id")],
+                "responses": _responses(),
+            },
+            "put": {
+                "summary": "Append a chunk at an explicit offset",
+                "parameters": [_path_param("upload_id"), _query_param("offset", True)],
+                "responses": _responses(),
+            },
+            "delete": {
+                "summary": "Cancel an upload and delete its temporary file",
+                "parameters": [_path_param("upload_id")],
+                "responses": _responses("204"),
+            },
+        },
+        "/api/v1/uploads/{upload_id}/complete": {
+            "post": {
+                "summary": "Verify the upload, store it and queue its import",
+                "parameters": [_path_param("upload_id")],
+                "responses": _responses("201"),
+            }
+        },
+        "/api/v1/schedules": {
+            "get": {"summary": "List schedules", "responses": _responses()},
+            "post": {
+                "summary": "Create a one-off or repeating schedule",
+                "responses": _responses("201"),
+            },
+        },
+        "/api/v1/schedules/{schedule_id}": {
+            "delete": {
+                "summary": "Delete a schedule",
+                "parameters": [_path_param("schedule_id")],
+                "responses": _responses("204"),
+            }
+        },
+        "/api/v1/schedules/{schedule_id}/run": {
+            "post": {
+                "summary": "Run a schedule now",
+                "parameters": [_path_param("schedule_id")],
+                "responses": _responses("202"),
+            }
+        },
+        "/api/v1/briefing": {
+            "get": {
+                "summary": "Today's briefing, cached until the data changes",
+                "parameters": [_query_param("tz")],
+                "responses": _responses(),
+            }
+        },
+        "/api/v1/cache": {
+            "get": {"summary": "Cache entry counts", "responses": _responses()},
+            "delete": {
+                "summary": "Drop cache entries by namespace or key",
+                "parameters": [_query_param("namespace"), _query_param("key")],
+                "responses": _responses(),
+            },
+        },
     }
     return {
         "openapi": "3.1.0",

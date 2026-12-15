@@ -80,6 +80,16 @@ const ENDPOINTS = [
   ["GET", "/api/v1/files/content?workspace=workspace&path=notes.txt", "read a file"],
   ["PUT", "/api/v1/files/content?workspace=workspace&path=notes.txt", "write a file"],
   ["GET", "/api/v1/hooks", "hook endpoints and deliveries"],
+  ["POST", "/api/v1/streams", "start a streamed answer"],
+  ["GET", "/api/v1/jobs", "background jobs"],
+  ["GET", "/api/v1/jobs/{job_id}/events", "live progress for one job (SSE)"],
+  ["GET", "/api/v1/queue", "queue counts and pause state"],
+  ["GET", "/api/v1/events", "one live feed for all background work (SSE)"],
+  ["POST", "/api/v1/uploads", "open a resumable upload"],
+  ["PUT", "/api/v1/uploads/{upload_id}?offset=0", "append a chunk"],
+  ["POST", "/api/v1/uploads/{upload_id}/complete", "finish and import"],
+  ["GET", "/api/v1/schedules", "scheduled reminders and briefings"],
+  ["GET", "/api/v1/briefing?tz=Europe/London", "today's briefing"],
 ];
 
 const tokenInput = document.getElementById("token");

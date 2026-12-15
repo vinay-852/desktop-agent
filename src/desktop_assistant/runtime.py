@@ -1,0 +1,92 @@
+"""Everything a running assistant needs: services, queue, workers and schedules.
+
+The API server, the CLI and the tests all build a :class:`Runtime` instead of wiring
+the pieces themselves, so there is one place where the background machinery starts
+and stops in a defined order.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from desktop_assistant.config import Settings
+from desktop_assistant.jobs.cache import CacheStore
+from desktop_assistant.jobs.queue import JobQueue
+from desktop_assistant.jobs.runner import JobRunner
+from desktop_assistant.jobs.scheduler import Scheduler
+from desktop_assistant.jobs.streams import EventHub
+from desktop_assistant.jobs.uploads import UploadService
+from desktop_assistant.services import Services
+
+
+class Runtime:
+    """One assistant process: services, durable queue, workers and schedules."""
+
+    def __init__(
+        self,
+        services: Services,
+        recorder: Any,
+        settings_provider: Callable[[], Settings],
+        data_dir: Path,
+    ) -> None:
+        """Wire the pieces; nothing runs until :meth:`start`."""
+        self.services = services
+        self.recorder = recorder
+        self.settings_provider = settings_provider
+        self.data_dir = Path(data_dir)
+        self.hub = EventHub()
+        self.queue = JobQueue(services.storage.db, recorder, settings_provider, hub=self.hub)
+        self.cache = CacheStore(services.storage.db, settings_provider)
+        self.uploads = UploadService(
+            services.storage,
+            services.files,
+            self.queue,
+            self.data_dir,
+            settings_provider,
+            hub=self.hub,
+        )
+        self.runner = JobRunner(self.queue, services, self.hub, recorder, settings_provider)
+        self.scheduler = Scheduler(services.storage, self.queue, self.hub, settings_provider)
+        services.bus.subscribe(self._on_change)
+
+    @classmethod
+    def open(
+        cls,
+        data_dir: Path,
+        settings_provider: Callable[[], Settings],
+        recorder: Any = None,
+    ) -> Runtime:
+        """Open storage and build the runtime without starting workers."""
+        services = Services.open(data_dir, settings_provider())
+        return cls(services, recorder, settings_provider, data_dir)
+
+    def start(self) -> Runtime:
+        """Recover abandoned jobs, then start workers and the scheduler."""
+        self.queue.recover_expired()
+        self.runner.start()
+        self.scheduler.start()
+        return self
+
+    def stop(self) -> None:
+        """Stop the scheduler and workers in the reverse order they started."""
+        self.scheduler.stop()
+        self.runner.stop()
+
+    def close(self) -> None:
+        """Stop everything and close storage."""
+        self.stop()
+        self.hub.close()
+        self.services.close()
+
+    def _on_change(self, name: str, payload: Any) -> None:
+        if name.startswith(("task.", "note.", "event.")):
+            self.cache.invalidate(namespace="briefing")
+            self.hub.publish("changes", "data.changed", {"event": name})
+
+    def __enter__(self) -> Runtime:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self.close()

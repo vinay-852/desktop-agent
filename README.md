@@ -3,10 +3,12 @@
 A local-first backend for a desktop assistant. Everything runs on your machine: configuration,
 logging, run traces, stored records and (from later milestones) model calls stay in a local data
 directory, and secrets are read from the environment only. This repository delivers milestones
-**M1 (foundation)**, **M2 (data layer)** and **M3 (service layer and local API)**: a stdlib-only
-Python package with layered configuration, structured logging, local observability, a SQLite data
-layer with history and search, a service layer, and a loopback HTTP API with an offline explorer.
-The only socket it opens is its own loopback listener; nothing calls the internet.
+**M1 (foundation)**, **M2 (data layer)**, **M3 (service layer and local API)** and **M4 (concurrent
+work, streaming and background jobs)**: a stdlib-only Python package with layered configuration,
+structured logging, local observability, a SQLite data layer with history and search, a service
+layer, a loopback HTTP API with an offline explorer, and a durable job queue with workers,
+schedules, streaming and resumable uploads. The only socket it opens is its own loopback listener;
+nothing calls the internet.
 
 ## Requirements
 
@@ -64,6 +66,15 @@ The config file is searched in this order, first match wins:
 | `max_request_bytes`            | `1048576` | Largest accepted request body       |
 | `workspaces`                   | `{workspace = <data_dir>/workspace}` | Folders the assistant may touch |
 | `hook_urls`                    | `[]`      | Loopback URLs told about changes    |
+| `workers`                      | `2`       | Job worker threads                  |
+| `job_max_attempts`             | `5`       | Attempts before a job is dead       |
+| `job_backoff_base_s`           | `5.0`     | First retry wait, doubled each time |
+| `job_backoff_max_s`            | `3600.0`  | Longest retry wait                  |
+| `job_lease_s`                  | `60`      | Worker lease on a running job       |
+| `max_upload_bytes`             | `104857600` | Largest resumable upload         |
+| `scheduler_interval_s`         | `30.0`    | How often schedules are checked     |
+| `cache_ttl_s`                  | `300`     | Lifetime of a cached result         |
+| `stream_keepalive_s`           | `15.0`    | Keep-alive on a live stream         |
 | `llm_model`                    | `""`      | Provider model name, from M5        |
 | `llm_base_url`                 | `""`      | Optional OpenAI-compatible base URL |
 
@@ -113,6 +124,32 @@ a named workspace (absolute paths, `..` and escaping symlinks are refused).
 
 Change hooks let local scripts react: set `hook_urls` to loopback endpoints and every task or
 calendar change is POSTed to them, with the last 50 delivery results visible at `/api/v1/hooks`.
+
+## Background work
+
+`desktop-assistant api serve` also starts a small worker pool and the scheduler. Jobs live in
+SQLite, so a queued or running job survives a restart: an expired lease is reclaimed and counts as
+a failed attempt. Retries use exponential backoff with jitter and a maximum attempt count; a job
+that keeps failing becomes `dead`, stays visible, and can be requeued.
+
+```bash
+desktop-assistant jobs stats                 # counts, oldest ready job
+desktop-assistant jobs list --status dead    # what needs attention
+desktop-assistant jobs retry <job-id>
+desktop-assistant jobs cancel <job-id>
+```
+
+Work that arrives while the process was off follows each schedule's policy: `run_late` (reminders),
+`drop`, or `merge` (the daily briefing). Schedules reuse the calendar's local-time rules, so a
+07:00 briefing stays at 07:00 across a clock change.
+
+Streaming is Server-Sent Events: `POST /api/v1/streams` returns a job and an events URL,
+`GET /api/v1/jobs/{id}/events` sends chunks as they appear, and closing the connection cancels the
+job. `GET /api/v1/events` is one feed for all background work. Uploads resume by offset, are checked
+for size, checksum and content type, and can be cancelled; a finished upload is imported by a job.
+
+The queue can be paused globally or per kind (`POST /api/v1/queue/pause`), and every job state
+change is recorded in the run trace and in the job's attempt history.
 
 ## Storage
 
@@ -218,7 +255,7 @@ desktop-agent/
 ├── config/config.example.toml   # documented example configuration
 ├── docs/                        # milestone plans and ADRs
 ├── src/desktop_assistant/       # the package (config/, observability/, storage/,
-│                                # services/, api/)
+│                                # services/, api/, jobs/) + runtime.py
 ├── tests/                       # pytest suite, all against temporary data
 ├── .env.example                 # documented environment placeholders
 ├── pyproject.toml               # packaging, pytest and ruff configuration
@@ -242,7 +279,7 @@ data directory and a temporary database; no test touches real user data.
 | M1        | done        |
 | M2        | done        |
 | M3        | done        |
-| M4        | not started |
+| M4        | done        |
 | M5        | not started |
 | M6        | not started |
 | M7        | not started |
@@ -252,4 +289,5 @@ data directory and a temporary database; no test touches real user data.
 
 M1 covers configuration, logging, observability and the CLI. M2 covers SQLite storage, migrations,
 history, search and retention. M3 covers the service layer, the loopback API, auth, workspaces,
-idempotency, recurrence, limits, hooks and request traces. Later milestones are not started.
+idempotency, recurrence, limits, hooks and request traces. M4 covers the job queue, workers,
+schedules, streaming, resumable uploads, caching and job traces. Later milestones are not started.

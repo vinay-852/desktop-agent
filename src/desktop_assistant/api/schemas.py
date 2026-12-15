@@ -13,6 +13,7 @@ from typing import Any
 
 from desktop_assistant.api.app import Request
 from desktop_assistant.api.errors import ApiError
+from desktop_assistant.jobs.models import Job, JobRun, Schedule, Upload
 from desktop_assistant.services.calendar import CalendarConflict, CalendarOccurrence
 from desktop_assistant.storage.models import (
     ChangeRecord,
@@ -128,6 +129,26 @@ def change_json(change: ChangeRecord) -> dict[str, Any]:
 def hit_json(hit: SearchHit) -> dict[str, Any]:
     """Serialize one search hit."""
     return asdict(hit)
+
+
+def job_json(job: Job) -> dict[str, Any]:
+    """Serialize one job."""
+    return asdict(job)
+
+
+def job_run_json(run: JobRun) -> dict[str, Any]:
+    """Serialize one job attempt."""
+    return asdict(run)
+
+
+def upload_json(upload: Upload) -> dict[str, Any]:
+    """Serialize one upload."""
+    return asdict(upload)
+
+
+def schedule_json(schedule: Schedule) -> dict[str, Any]:
+    """Serialize one schedule."""
+    return asdict(schedule)
 
 
 def occurrence_json(occurrence: CalendarOccurrence) -> dict[str, Any]:

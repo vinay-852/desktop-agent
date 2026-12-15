@@ -75,6 +75,30 @@ max_request_bytes = 1048576
 # Local scripts to notify when tasks or events change. Loopback HTTP only.
 hook_urls = []
 
+# Background work (used from milestone 4) -------------------------------------
+
+# Worker threads that run jobs. Requests are served by their own threads, so a
+# burst of background work cannot starve the API.
+workers = 2
+
+# Failed jobs are retried with exponential backoff, then marked dead.
+job_max_attempts = 5
+job_backoff_base_s = 5.0
+job_backoff_max_s = 3600.0
+
+# A worker holds a job for this long before another worker may reclaim it.
+job_lease_s = 60
+
+# Largest resumable upload accepted, in bytes (100 MiB).
+max_upload_bytes = 104857600
+
+# How often scheduled work is checked, and how long cached results stay fresh.
+scheduler_interval_s = 30.0
+cache_ttl_s = 300
+
+# Seconds between keep-alive comments on a live progress stream.
+stream_keepalive_s = 15.0
+
 # api_token is deliberately NOT a file setting: it is env-only (DA_API_TOKEN).
 # llm_api_key is deliberately NOT a file setting: it is env-only (DA_LLM_API_KEY).
 # data_dir is deliberately NOT a file setting: choose it with DA_DATA_DIR or --data-dir.

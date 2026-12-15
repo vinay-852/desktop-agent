@@ -167,6 +167,15 @@ VALIDATORS: dict[str, Validator] = {
     "rate_limit_per_minute": _integer_at_least(1),
     "max_request_bytes": _integer_at_least(1024),
     "hook_urls": _hook_urls,
+    "workers": _integer_at_least(1),
+    "job_max_attempts": _integer_at_least(1),
+    "job_backoff_base_s": _number_at_least(0.1),
+    "job_backoff_max_s": _number_at_least(0.1),
+    "job_lease_s": _integer_at_least(5),
+    "max_upload_bytes": _integer_at_least(1024),
+    "scheduler_interval_s": _number_at_least(1.0),
+    "cache_ttl_s": _integer_at_least(0),
+    "stream_keepalive_s": _number_at_least(1.0),
 }
 
 
