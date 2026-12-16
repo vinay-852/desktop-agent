@@ -97,6 +97,9 @@ class HttpChatModel(BaseChatModel):
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
+                # Some providers sit behind Cloudflare, which rejects the default
+                # urllib user agent with HTTP 403 / error 1010.
+                "User-Agent": "desktop-assistant/0.1",
             },
         )
         try:
@@ -165,6 +168,9 @@ class HttpEmbeddingModel:
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
+                # Some providers sit behind Cloudflare, which rejects the default
+                # urllib user agent with HTTP 403 / error 1010.
+                "User-Agent": "desktop-assistant/0.1",
             },
         )
         try:
