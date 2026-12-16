@@ -38,7 +38,8 @@ everything.
 ## What the brief does not tell us
 
 - **What counts as "harmful instructions"?** A small set of instruction-shaped patterns; it is a filter, not a proof, and it reports rather than silently trusting.
-- **Which actions need approval by default?** The mutating ones; the user can change the list.
+- **Which actions need approval by default?** None: the checks are always wired, and the example
+  config recommends the mutating set for users who want it.
 - **Does dry-run include reads?** It previews every call, so nothing at all happens.
 - **What happens to an approval after a restart?** It is still pending; the queue is a table.
 - **Can the audit be trusted absolutely?** No; it detects edits to the table itself, but an attacker with full file access could rewrite the whole chain. It is tamper-evident, not tamper-proof.

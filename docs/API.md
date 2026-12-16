@@ -137,7 +137,8 @@ No version is removed in the same release that introduces its replacement.
 
 `freq` is `daily`, `weekly` or `monthly`; `interval`, `count` and `until` are optional;
 `byweekday` applies to weekly rules. Expansion happens in the rule's time zone, so the local time
-stays fixed across clock changes and the UTC instant moves.
+stays fixed across clock changes and the UTC instant moves. Monthly rules follow RFC 5545: a rule
+on the 31st skips months that do not have a 31st.
 
 Cancel or move one occurrence:
 

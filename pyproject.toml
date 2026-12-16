@@ -10,9 +10,12 @@ readme = "README.md"
 requires-python = ">=3.11"
 # Runtime is stdlib-only by design: no third-party imports outside of tests and linting.
 dependencies = [
+    "jinja2>=3.1,<4",
     "langchain-core>=0.3,<2",
+    "langchain-text-splitters>=0.3,<2",
     "langgraph>=0.2,<2",
     "langgraph-checkpoint-sqlite>=2,<4",
+    "python-dateutil>=2.8,<3",
 ]
 
 [dependency-groups]

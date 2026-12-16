@@ -155,7 +155,8 @@ memory_min_confidence = 0.4
 # Turn the policy engine off only for debugging; the default protects the user.
 safety_enabled = true
 
-# Actions that need the user's approval before they run.
+# Actions that need the user's approval before they run. Empty by default: the
+# checks are always wired, and this list is the recommended starting point.
 require_approval = [
   "create_task", "create_event", "move_event", "cancel_event",
   "complete_task", "remember", "forget",

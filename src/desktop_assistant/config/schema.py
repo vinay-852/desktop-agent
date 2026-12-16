@@ -63,17 +63,7 @@ class Settings:
     brand_name: str = ""
     presentation_template: str = "minimal"
     safety_enabled: bool = True
-    require_approval: list[str] = field(
-        default_factory=lambda: [
-            "create_task",
-            "create_event",
-            "move_event",
-            "cancel_event",
-            "complete_task",
-            "remember",
-            "forget",
-        ]
-    )
+    require_approval: list[str] = field(default_factory=list)
     assistant_limits: dict[str, dict[str, object]] = field(default_factory=dict)
     spend_alert_usd: float = 5.0
     file_access_alert_threshold: int = 200

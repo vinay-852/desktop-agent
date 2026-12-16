@@ -82,12 +82,19 @@ def test_binary_is_skipped(tmp_path: Path) -> None:
         load(tmp_path / "data.txt", b"\x00\x01\x02")
 
 
-def test_chunking_overlaps_and_keeps_everything() -> None:
+def test_chunking_keeps_everything_and_respects_the_size() -> None:
     text = "\n\n".join(f"Paragraph {index} " + ("word " * 40) for index in range(20))
     chunks = split(text, size=400, overlap=80)
     assert len(chunks) > 1
     assert all(len(chunk.text) <= 400 for chunk in chunks)
     assert chunks[0].start == 0
+    assert [chunk.start for chunk in chunks] == sorted(chunk.start for chunk in chunks)
+    assert chunks[-1].end <= len(text)
+
+
+def test_chunking_overlaps_when_a_block_is_split_further() -> None:
+    chunks = split("word " * 300, size=400, overlap=80)
+    assert len(chunks) > 1
     assert chunks[1].start < chunks[0].end
 
 

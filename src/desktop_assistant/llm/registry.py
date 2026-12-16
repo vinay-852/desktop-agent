@@ -12,6 +12,9 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import ValidationError as PydanticValidationError
+
 from desktop_assistant.config import Settings
 from desktop_assistant.errors import NotFoundError, ValidationError
 from desktop_assistant.observability.events import utc_now_iso
@@ -55,6 +58,35 @@ class ModelRecord:
         )
 
 
+class ModelInput(BaseModel):
+    """Validated input for adding or changing a model."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=1)
+    provider: str
+    model_id: str = Field(min_length=1)
+    input_price: float = Field(ge=0)
+    output_price: float = Field(ge=0)
+    strength: int = Field(ge=1, le=5)
+    kind: str = "chat"
+
+    @field_validator("provider")
+    @classmethod
+    def _known_provider(cls, value: str) -> str:
+        provider = value.strip().lower()
+        if provider not in PROVIDERS:
+            raise ValueError(f"must be one of {', '.join(PROVIDERS)}")
+        return provider
+
+    @field_validator("kind")
+    @classmethod
+    def _known_kind(cls, value: str) -> str:
+        if value not in ("chat", "embedding"):
+            raise ValueError("must be chat or embedding")
+        return value
+
+
 def key_variable(provider: str) -> str:
     """Return the environment variable that holds a provider's API key."""
     cleaned = re.sub(r"[^A-Za-z0-9]+", "_", provider).upper()
@@ -84,7 +116,18 @@ class ModelRegistry:
         kind: str = "chat",
     ) -> ModelRecord:
         """Register a model, rejecting duplicates and impossible values."""
-        self._validate(name, provider, model_id, input_price, output_price, strength, kind)
+        checked = self._validate(
+            name=name,
+            provider=provider,
+            model_id=model_id,
+            input_price=input_price,
+            output_price=output_price,
+            strength=strength,
+            kind=kind,
+        )
+        name, provider, model_id = checked.name, checked.provider, checked.model_id
+        input_price, output_price = checked.input_price, checked.output_price
+        strength, kind = checked.strength, checked.kind
         now = utc_now_iso()
         with self._db.transaction() as conn:
             try:
@@ -130,13 +173,17 @@ class ModelRegistry:
         unknown = set(changes) - allowed
         if unknown:
             raise ValidationError(f"cannot change {', '.join(sorted(unknown))}", field="changes")
-        provider = str(changes.get("provider", current.provider))
-        model_id = str(changes.get("model_id", current.model_id))
-        input_price = float(changes.get("input_price", current.input_price))
-        output_price = float(changes.get("output_price", current.output_price))
-        strength = int(changes.get("strength", current.strength))
-        kind = str(changes.get("kind", current.kind))
-        self._validate(name, provider, model_id, input_price, output_price, strength, kind)
+        checked = self._validate(
+            name=name,
+            provider=str(changes.get("provider", current.provider)),
+            model_id=str(changes.get("model_id", current.model_id)),
+            input_price=float(changes.get("input_price", current.input_price)),
+            output_price=float(changes.get("output_price", current.output_price)),
+            strength=int(changes.get("strength", current.strength)),
+            kind=str(changes.get("kind", current.kind)),
+        )
+        changes["provider"] = checked.provider
+        changes["kind"] = checked.kind
         assignments = ", ".join(f"{field} = ?" for field in changes)
         params = [int(value) if field == "enabled" else value for field, value in changes.items()]
         with self._db.transaction() as conn:
@@ -221,29 +268,13 @@ class ModelRegistry:
             )
 
     @staticmethod
-    def _validate(
-        name: str,
-        provider: str,
-        model_id: str,
-        input_price: float,
-        output_price: float,
-        strength: int,
-        kind: str = "chat",
-    ) -> None:
-        if not name or not name.strip():
-            raise ValidationError("name must not be empty", field="name")
-        if provider not in PROVIDERS:
-            raise ValidationError(
-                f"provider must be one of {', '.join(PROVIDERS)}", field="provider"
-            )
-        if not model_id or not model_id.strip():
-            raise ValidationError("model_id must not be empty", field="model_id")
-        if input_price < 0 or output_price < 0:
-            raise ValidationError("prices cannot be negative", field="input_price")
-        if not 1 <= strength <= 5:
-            raise ValidationError("strength must be between 1 and 5", field="strength")
-        if kind not in ("chat", "embedding"):
-            raise ValidationError("kind must be chat or embedding", field="kind")
+    def _validate(**values: Any) -> ModelInput:
+        try:
+            return ModelInput(**values)
+        except PydanticValidationError as exc:
+            first = exc.errors()[0]
+            field = str(first["loc"][0]) if first.get("loc") else "model"
+            raise ValidationError(str(first["msg"]), field=field) from exc
 
     @staticmethod
     def _record(row: Any) -> ModelRecord:

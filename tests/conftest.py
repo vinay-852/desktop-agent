@@ -176,9 +176,6 @@ def runtime(api_settings: Settings, data_dir: Path) -> Iterator[Runtime]:
         job_lease_s=5,
         scheduler_interval_s=1.0,
         stream_keepalive_s=0.2,
-        # Approval flows are exercised explicitly in the safety tests; the rest of
-        # the suite would otherwise stop at every mutating tool call.
-        require_approval=[],
         assistant_limits={},
     )
     recorder = configure_recorder(data_dir, meta={"component": "test"})

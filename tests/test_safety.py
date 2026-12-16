@@ -76,10 +76,7 @@ def test_assistant_asks_for_approval_and_dry_run(runtime: Runtime) -> None:
     runtime.models.add("primary", "openai", "fake", input_price=1.0, output_price=2.0)
     runtime.models.set_default("primary")
     fake = FakeChatModel(
-        responses=[
-            json.dumps({"action": "create_task", "args": {"title": "Sort the list"}}),
-            json.dumps({"reply": "Waiting for approval."}),
-        ]
+        responses=[json.dumps({"action": "create_task", "args": {"title": "Sort the list"}})],
     )
     gateway = Gateway(
         runtime.models,
@@ -100,10 +97,7 @@ def test_assistant_asks_for_approval_and_dry_run(runtime: Runtime) -> None:
     assert "approval" in reply.reply.lower() or reply.reply
 
     dry_fake = FakeChatModel(
-        responses=[
-            json.dumps({"action": "create_task", "args": {"title": "Preview"}}),
-            json.dumps({"reply": "Here is what I would do."}),
-        ]
+        responses=[json.dumps({"action": "create_task", "args": {"title": "Preview"}})],
     )
     dry_gateway = Gateway(
         runtime.models,
@@ -116,6 +110,7 @@ def test_assistant_asks_for_approval_and_dry_run(runtime: Runtime) -> None:
     dry_assistants = build_assistants(dry_gateway, runtime.services, lambda: settings)
     preview = dry_assistants["task"].reply("add a task", dry_run=True)
     assert preview.dry_run and preview.dry_run[0]["action"] == "create_task"
+    assert "dry run" in preview.reply.lower()
     assert runtime.services.tasks.list() == []
 
 
@@ -199,9 +194,9 @@ def test_alerts_for_spend_and_file_access(runtime: Runtime) -> None:
     runtime.alerts.check_file_access(500, 200)
     kinds = {alert["kind"] for alert in runtime.alerts.list()}
     assert kinds == {"spend", "file_access"}
-    alert_id = runtime.alerts.list()[0]["id"]
-    assert runtime.alerts.acknowledge(alert_id) is True
-    assert alert_id not in {alert["id"] for alert in runtime.alerts.list()}
+    for alert in runtime.alerts.list():
+        assert runtime.alerts.acknowledge(alert["id"]) is True
+    assert runtime.alerts.list() == []
 
 
 def test_export_and_permanent_deletion(runtime: Runtime, data_dir) -> None:

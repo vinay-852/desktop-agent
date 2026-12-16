@@ -1,21 +1,39 @@
 """Recurrence rules and occurrence expansion.
 
-Recurrence is computed in the event's own time zone, so a 09:00 weekly meeting stays at
-09:00 across a clock change and its UTC instant moves instead. Exceptions are keyed by
-the occurrence's original start, which is stable even when the exception moves it.
+The rule set is standard (daily, weekly, monthly), so expansion is delegated to
+``dateutil.rrule`` instead of re-implementing weekday and month arithmetic. Recurrence is
+computed in the event's own time zone, so a 09:00 weekly meeting stays at 09:00 across a
+clock change and its UTC instant moves instead.
 """
 
 from __future__ import annotations
 
-import calendar
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from dateutil.parser import isoparse
+from dateutil.rrule import (
+    DAILY,
+    FR,
+    MO,
+    MONTHLY,
+    SA,
+    SU,
+    TH,
+    TU,
+    WE,
+    WEEKLY,
+    rrule,
+)
 
 FREQUENCIES: tuple[str, ...] = ("daily", "weekly", "monthly")
 WEEKDAYS: tuple[str, ...] = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
-MAX_OCCURRENCES = 10_000
+
+_FREQUENCY = {"daily": DAILY, "weekly": WEEKLY, "monthly": MONTHLY}
+_WEEKDAY = {"MO": MO, "TU": TU, "WE": WE, "TH": TH, "FR": FR, "SA": SA, "SU": SU}
 
 
 def to_iso(moment: datetime) -> str:
@@ -27,10 +45,9 @@ def parse_instant(value: str, *, field: str = "timestamp") -> datetime:
     """Parse an ISO-8601 instant, treating a missing offset as UTC."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field} must be an ISO-8601 timestamp")
-    text = value.strip().replace("Z", "+00:00")
     try:
-        moment = datetime.fromisoformat(text)
-    except ValueError as exc:
+        moment = isoparse(value.strip())
+    except (ValueError, OverflowError) as exc:
         raise ValueError(f"{field} must be an ISO-8601 timestamp; got {value!r}") from exc
     return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
@@ -49,14 +66,6 @@ def _to_utc(local: datetime, zone: ZoneInfo) -> datetime:
     if candidate.astimezone(zone).replace(tzinfo=None) != naive:
         candidate = (naive.replace(tzinfo=zone, fold=0) + timedelta(hours=1)).astimezone(UTC)
     return candidate
-
-
-def _add_months(local: datetime, months: int) -> datetime:
-    index = local.month - 1 + months
-    year, month = local.year + index // 12, index % 12 + 1
-    return local.replace(
-        year=year, month=month, day=min(local.day, calendar.monthrange(year, month)[1])
-    )
 
 
 @dataclass(frozen=True)
@@ -133,29 +142,20 @@ class Occurrence:
     original_start: datetime
 
 
-def _candidates(local_start: datetime, rule: RecurrenceRule) -> Iterator[datetime]:
-    """Yield local wall-clock start times, in order, before any window filtering."""
-    if rule.freq == "weekly" and rule.byweekday:
-        week_start = local_start.date() - timedelta(days=local_start.weekday())
-        offsets = sorted(WEEKDAYS.index(day) for day in rule.byweekday)
-        step = 0
-        while step * rule.interval < MAX_OCCURRENCES:
-            for offset in offsets:
-                candidate_date = week_start + timedelta(weeks=step * rule.interval, days=offset)
-                if candidate_date >= local_start.date():
-                    yield datetime.combine(
-                        candidate_date, local_start.timetz().replace(tzinfo=None)
-                    )
-            step += 1
-        return
-
-    for index in range(MAX_OCCURRENCES):
-        if rule.freq == "daily":
-            yield local_start + timedelta(days=index * rule.interval)
-        elif rule.freq == "weekly":
-            yield local_start + timedelta(weeks=index * rule.interval)
-        else:
-            yield _add_months(local_start, index * rule.interval)
+def _local_rule(rule: RecurrenceRule, starts_at: datetime) -> tuple[Any, ZoneInfo]:
+    """Return the dateutil rule over local wall-clock times and the zone."""
+    zone = _zone(rule.timezone)
+    local_start = starts_at.astimezone(zone).replace(tzinfo=None)
+    until = rule.until.astimezone(zone).replace(tzinfo=None) if rule.until is not None else None
+    recurrence = rrule(
+        _FREQUENCY[rule.freq],
+        dtstart=local_start,
+        interval=rule.interval,
+        count=rule.count,
+        until=until,
+        byweekday=[_WEEKDAY[day] for day in rule.byweekday] or None,
+    )
+    return recurrence, zone
 
 
 def expand(
@@ -166,16 +166,11 @@ def expand(
     window_end: datetime,
 ) -> list[Occurrence]:
     """Return the occurrences of a series that overlap ``[window_start, window_end)``."""
-    zone = _zone(rule.timezone)
-    local_start = starts_at.astimezone(zone)
+    recurrence, zone = _local_rule(rule, starts_at)
     duration = (ends_at - starts_at) if ends_at else timedelta(0)
     occurrences: list[Occurrence] = []
-    for index, local in enumerate(_candidates(local_start, rule)):
+    for local in recurrence:
         start = _to_utc(local, zone)
-        if rule.count is not None and index >= rule.count:
-            break
-        if rule.until is not None and start > rule.until:
-            break
         if start >= window_end:
             break
         if start + duration > window_start:
@@ -185,14 +180,9 @@ def expand(
 
 def next_occurrence(rule: RecurrenceRule, starts_at: datetime, after: datetime) -> datetime | None:
     """Return the first occurrence strictly after ``after``, or ``None``."""
-    zone = _zone(rule.timezone)
-    local_start = starts_at.astimezone(zone)
-    for index, local in enumerate(_candidates(local_start, rule)):
+    recurrence, zone = _local_rule(rule, starts_at)
+    for local in recurrence:
         start = _to_utc(local, zone)
-        if rule.count is not None and index >= rule.count:
-            return None
-        if rule.until is not None and start > rule.until:
-            return None
         if start > after:
             return start
     return None

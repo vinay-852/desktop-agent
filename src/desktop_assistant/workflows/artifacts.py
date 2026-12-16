@@ -1,14 +1,17 @@
 """Self-contained artifacts: presentation HTML with inline charts, and email drafts.
 
+The page is rendered by Jinja2 with autoescaping on, so slide text cannot inject markup.
 A presentation is one HTML file with inline CSS and SVG, so it opens from the file
-system with no network, no fonts to fetch and no build step. Templates are small
-dictionaries, so a new look is a data change rather than a new renderer.
+system with no network, no fonts to fetch and no build step.
 """
 
 from __future__ import annotations
 
 import html
 import re
+from typing import Any
+
+from jinja2 import Environment
 
 TEMPLATES: dict[str, dict[str, str]] = {
     "minimal": {
@@ -30,6 +33,59 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "font": "Georgia, 'Times New Roman', serif",
     },
 }
+
+_TEMPLATE = """
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+  :root {
+    --bg: {{ palette.background }};
+    --fg: {{ palette.foreground }};
+    --accent: {{ palette.accent }};
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font-family: {{ palette.font }}; }
+  header { padding: 4rem 3rem 2rem; border-bottom: 4px solid var(--accent); }
+  header h1 { margin: 0; font-size: 2.6rem; line-height: 1.15; }
+  header p { opacity: .7; margin-top: .75rem; }
+  main { display: grid; gap: 2rem; padding: 2rem 3rem 4rem; }
+  .slide { border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
+           border-radius: 12px; padding: 1.5rem 1.75rem; }
+  .slide h2 { margin-top: 0; color: var(--accent); }
+  ul { line-height: 1.6; padding-left: 1.2rem; }
+  .notes { opacity: .65; font-size: .9rem; }
+  footer { padding: 1.5rem 3rem; opacity: .55; font-size: .85rem; }
+  @media print { body { background: #fff; color: #000; }
+                 .slide { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ title }}</h1>
+  <p>{{ subtitle }}</p>
+</header>
+<main>
+{% for slide in slides %}
+  <section class="slide">
+    <h2>{{ slide.title }}</h2>
+    <ul>{% for bullet in slide.bullets %}<li>{{ bullet }}</li>{% endfor %}</ul>
+    {{ slide.chart_html|safe }}
+    {% if slide.notes %}<p class="notes">{{ slide.notes }}</p>{% endif %}
+  </section>
+{% endfor %}
+</main>
+<footer>{{ footer }}</footer>
+</body>
+</html>
+"""
+
+_ENVIRONMENT = Environment(autoescape=True, trim_blocks=True, lstrip_blocks=True)
+_TEMPLATE_COMPILED = _ENVIRONMENT.from_string(_TEMPLATE)
 
 
 def _slug(text: str) -> str:
@@ -69,6 +125,17 @@ def bar_chart(labels: list[str], values: list[float], accent: str) -> str:
     )
 
 
+def _chart_html(slide: dict[str, Any], accent: str) -> str:
+    chart = slide.get("chart") or {}
+    if not isinstance(chart, dict) or not chart.get("labels") or not chart.get("values"):
+        return ""
+    try:
+        values = [float(value) for value in chart["values"]]
+    except (TypeError, ValueError):
+        return ""
+    return bar_chart([str(label) for label in chart["labels"]], values, accent)
+
+
 def render_presentation(
     title: str,
     slides: list[dict[str, object]],
@@ -78,67 +145,22 @@ def render_presentation(
 ) -> str:
     """Render a single self-contained HTML file."""
     palette = TEMPLATES.get(template, TEMPLATES["minimal"])
-    sections: list[str] = []
-    for index, slide in enumerate(slides, start=1):
-        heading = html.escape(str(slide.get("title", f"Slide {index}")))
-        bullets = slide.get("bullets") or []
-        items = "".join(f"<li>{html.escape(str(item))}</li>" for item in bullets)
-        chart = slide.get("chart") or {}
-        chart_html = ""
-        if isinstance(chart, dict) and chart.get("labels") and chart.get("values"):
-            try:
-                values = [float(value) for value in chart["values"]]
-            except (TypeError, ValueError):
-                values = []
-            chart_html = bar_chart(
-                [str(label) for label in chart["labels"]], values, palette["accent"]
-            )
-        notes = slide.get("notes")
-        notes_html = f'<p class="notes">{html.escape(str(notes))}</p>' if notes else ""
-        sections.append(
-            f'<section class="slide"><h2>{heading}</h2>'
-            f"<ul>{items}</ul>{chart_html}{notes_html}</section>"
-        )
-    footer = html.escape(brand_name) if brand_name else html.escape(title)
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)}</title>
-<style>
-  :root {{
-    --bg: {palette["background"]};
-    --fg: {palette["foreground"]};
-    --accent: {palette["accent"]};
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{ margin: 0; background: var(--bg); color: var(--fg); font-family: {palette["font"]}; }}
-  header {{ padding: 4rem 3rem 2rem; border-bottom: 4px solid var(--accent); }}
-  header h1 {{ margin: 0; font-size: 2.6rem; line-height: 1.15; }}
-  header p {{ opacity: .7; margin-top: .75rem; }}
-  main {{ display: grid; gap: 2rem; padding: 2rem 3rem 4rem; }}
-  .slide {{ border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
-            border-radius: 12px; padding: 1.5rem 1.75rem; }}
-  .slide h2 {{ margin-top: 0; color: var(--accent); }}
-  ul {{ line-height: 1.6; padding-left: 1.2rem; }}
-  .notes {{ opacity: .65; font-size: .9rem; }}
-  footer {{ padding: 1.5rem 3rem; opacity: .55; font-size: .85rem; }}
-  @media print {{ body {{ background: #fff; color: #000; }} .slide {{ break-inside: avoid; }} }}
-</style>
-</head>
-<body>
-<header>
-  <h1>{html.escape(title)}</h1>
-  <p>{html.escape(brand_name) if brand_name else "Generated locally"}</p>
-</header>
-<main>
-{"".join(sections)}
-</main>
-<footer>{footer}</footer>
-</body>
-</html>
-"""
+    context_slides = [
+        {
+            "title": str(slide.get("title", f"Slide {index}")),
+            "bullets": [str(item) for item in slide.get("bullets") or []],
+            "chart_html": _chart_html(slide, palette["accent"]),
+            "notes": slide.get("notes"),
+        }
+        for index, slide in enumerate(slides, start=1)
+    ]
+    return _TEMPLATE_COMPILED.render(
+        title=title,
+        subtitle=brand_name or "Generated locally",
+        footer=brand_name or title,
+        palette=palette,
+        slides=context_slides,
+    )
 
 
 def render_email_draft(subject: str, body: str, warnings: list[str]) -> str:

@@ -76,10 +76,7 @@ def test_assistant_dry_run_over_the_api(app: Application, runtime: Runtime) -> N
     runtime.models.add("primary", "openai", "fake", input_price=1.0, output_price=2.0)
     runtime.models.set_default("primary")
     fake = FakeChatModel(
-        responses=[
-            json.dumps({"action": "create_task", "args": {"title": "Would create"}}),
-            json.dumps({"reply": "Dry run complete."}),
-        ]
+        responses=[json.dumps({"action": "create_task", "args": {"title": "Would create"}})],
     )
     gateway = Gateway(
         runtime.models,
@@ -99,4 +96,5 @@ def test_assistant_dry_run_over_the_api(app: Application, runtime: Runtime) -> N
         )
     )
     assert reply["dry_run"][0]["action"] == "create_task"
+    assert "dry run" in reply["reply"].lower()
     assert runtime.services.tasks.list() == []

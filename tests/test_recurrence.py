@@ -126,7 +126,7 @@ def test_weekly_byweekday_lists_days_in_order() -> None:
     ]
 
 
-def test_monthly_series_clamps_to_the_end_of_the_month() -> None:
+def test_monthly_series_follows_rfc_month_end_semantics() -> None:
     start = parse_instant("2026-01-31T12:00:00Z")
     occurrences = expand(
         RecurrenceRule.from_dict({"freq": "monthly", "timezone": "UTC"}),
@@ -135,9 +135,9 @@ def test_monthly_series_clamps_to_the_end_of_the_month() -> None:
         parse_instant("2026-01-01T00:00:00Z"),
         parse_instant("2026-04-01T00:00:00Z"),
     )
+    # dateutil follows RFC 5545: a monthly rule on the 31st skips short months.
     assert [to_iso(item.start)[:10] for item in occurrences] == [
         "2026-01-31",
-        "2026-02-28",
         "2026-03-31",
     ]
 

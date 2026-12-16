@@ -210,9 +210,14 @@ class Assistant:
             self._route,
             {"act": "act", "respond": "respond", "done": END},
         )
-        graph.add_edge("act", "think")
+        graph.add_conditional_edges("act", self._route_after_act, {"think": "think", "done": END})
         graph.add_edge("respond", END)
         return graph.compile()
+
+    @staticmethod
+    def _route_after_act(state: AgentState) -> str:
+        """Stop when the action was denied, previewed or sent for approval."""
+        return "done" if state.get("reply") else "think"
 
     def _route(self, state: AgentState) -> str:
         if state.get("action"):
@@ -265,12 +270,17 @@ class Assistant:
             if policy is not None
             else Decision(True, False, "no policy")
         )
+        reply: str | None = None
         if not decision.allowed:
             result = {"error": f"blocked by policy: {decision.reason}"}
+            reply = f"I could not run {name}: {decision.reason}."
             self._audit(audit, "policy.denied", name, "denied", {"reason": decision.reason})
         elif state.get("dry_run"):
             result = {"dry_run": decision.preview}
             previews.append(decision.preview)
+            reply = (
+                f"Dry run: {name} would run with {json.dumps(args, sort_keys=True, default=str)}."
+            )
             self._audit(audit, "policy.dry_run", name, "ok", decision.preview)
         elif decision.requires_approval and approvals is not None:
             approval = approvals.create(
@@ -285,6 +295,10 @@ class Assistant:
                 "reason": decision.reason,
             }
             previews.append(decision.preview)
+            reply = (
+                f"{name} needs your approval before it runs "
+                f"(approval {approval.id}): {decision.reason}."
+            )
         else:
             result = tool_registry.execute(self._services, name, args)
             self._audit(audit, "tool.executed", name, "ok", {"args": args})
@@ -299,7 +313,7 @@ class Assistant:
         if completion is not None:
             messages.append(AIMessage(content=completion.text))
         messages.append(observation)
-        return {
+        update: AgentState = {
             "messages": messages,
             "steps": state.get("steps", 0) + 1,
             "action": None,
@@ -307,6 +321,9 @@ class Assistant:
             "tainted": tainted,
             "dry_run_previews": previews,
         }
+        if reply is not None:
+            update["reply"] = reply
+        return update
 
     def _audit(
         self,

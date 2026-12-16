@@ -1,8 +1,17 @@
-"""Split a document into overlapping passages on paragraph boundaries."""
+"""Split a document into overlapping passages.
+
+The split itself is LangChain's ``RecursiveCharacterTextSplitter``, which is well tested
+for paragraph, sentence and word boundaries. This module only adds the offsets the
+index needs, found by locating each returned piece in the original text.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+SEPARATORS = ["\n\n", "\n", ". ", " ", ""]
 
 
 @dataclass(frozen=True)
@@ -16,7 +25,7 @@ class Chunk:
 
 
 def split(text: str, size: int = 1200, overlap: int = 200) -> list[Chunk]:
-    """Return passages of about ``size`` characters with ``overlap`` between them."""
+    """Return passages of at most ``size`` characters with ``overlap`` between them."""
     if size < 50:
         raise ValueError("chunk size must be at least 50")
     if overlap < 0 or overlap >= size:
@@ -24,21 +33,18 @@ def split(text: str, size: int = 1200, overlap: int = 200) -> list[Chunk]:
     normalized = text.replace("\r\n", "\n").strip()
     if not normalized:
         return []
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=size,
+        chunk_overlap=overlap,
+        separators=SEPARATORS,
+    )
     chunks: list[Chunk] = []
-    start = 0
-    ordinal = 0
-    length = len(normalized)
-    while start < length:
-        end = min(start + size, length)
-        if end < length:
-            boundary = normalized.rfind("\n\n", start, end)
-            if boundary > start + size // 2:
-                end = boundary
-        piece = normalized[start:end].strip()
-        if piece:
-            chunks.append(Chunk(ordinal=ordinal, text=piece, start=start, end=end))
-            ordinal += 1
-        if end >= length:
-            break
-        start = max(end - overlap, start + 1)
+    cursor = 0
+    for ordinal, piece in enumerate(splitter.split_text(normalized)):
+        start = normalized.find(piece, cursor)
+        if start == -1:  # the splitter trimmed whitespace; keep offsets monotonic
+            start = cursor
+        end = start + len(piece)
+        chunks.append(Chunk(ordinal=ordinal, text=piece, start=start, end=end))
+        cursor = start + 1
     return chunks

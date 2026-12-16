@@ -14,6 +14,22 @@ policy, approvals, audit, PII redaction and checked data deletion. The runtime i
 `langchain-core` and `langgraph`; the only network calls are to the model provider the user
 configures, from the gateway, and every key is read from the environment.
 
+## Libraries
+
+Hand-rolled code is kept for the parts that are specific to this project (settings layering,
+repositories, the policy, the audit chain). Everything with a mature, well-tested equivalent is
+delegated:
+
+| Concern | Library |
+| --- | --- |
+| Recurrence rules and ISO parsing | `python-dateutil` (`rrule`, `isoparse`) |
+| Text splitting for the index | `langchain-text-splitters` (`RecursiveCharacterTextSplitter`) |
+| Presentation HTML | `jinja2` with autoescaping |
+| Model validation | `pydantic` (`Field`, validators) |
+| Agent graphs and checkpoints | `langgraph` + `langgraph-checkpoint-sqlite` |
+| Chat model interface | `langchain-core` |
+| Full-text search, JSON, CSV, HTML parsing, HTTP server, CLI | Python standard library |
+
 ## Requirements
 
 - Python 3.11 or newer
@@ -98,7 +114,7 @@ The config file is searched in this order, first match wins:
 | `memory_stale_days`            | `180`     | Age at which weak facts are archived |
 | `memory_min_confidence`        | `0.4`     | Confidence below which stale facts go |
 | `safety_enabled`               | `true`    | Policy engine on                    |
-| `require_approval`             | mutating tools | Actions needing the user's approval |
+| `require_approval`             | `[]`      | Actions needing approval (see example config) |
 | `assistant_limits`             | `{}`      | Per-assistant tools, workspaces, daily spend |
 | `spend_alert_usd`              | `5.0`     | Alert above this daily spend        |
 | `file_access_alert_threshold`  | `200`     | Alert above this many files per run |
@@ -271,8 +287,9 @@ desktop-assistant data delete --yes      # permanent, verified, includes the aud
 
 - **Untrusted content**: documents, emails and tool output are scanned for instruction-like text,
   wrapped as data, and reported in warnings; content can never silently drive a write.
-- **Policy**: per-assistant allowed tools, workspaces and daily spend; a write proposed after reading
-  untrusted content always needs approval.
+- **Policy**: per-assistant allowed tools, workspaces and daily spend; actions listed in
+  `require_approval` wait for the user, and a write proposed after reading untrusted content always
+  needs approval.
 - **Dry-run**: `POST /api/v1/assistants/task/messages {"message": "...", "dry_run": true}` returns
   the exact action and arguments without executing.
 - **Audit**: append-only hash chain; `/api/v1/audit/verify` names the first altered entry.
