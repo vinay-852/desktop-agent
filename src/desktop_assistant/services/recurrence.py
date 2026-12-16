@@ -59,6 +59,13 @@ def _zone(name: str) -> ZoneInfo:
         raise ValueError(f"unknown time zone {name!r}") from exc
 
 
+def _exists(local: datetime, zone: ZoneInfo) -> bool:
+    """Return whether a wall-clock time exists in the zone (false inside a spring gap)."""
+    naive = local.replace(tzinfo=None)
+    candidate = naive.replace(tzinfo=zone, fold=0).astimezone(UTC)
+    return candidate.astimezone(zone).replace(tzinfo=None) == naive
+
+
 def _to_utc(local: datetime, zone: ZoneInfo) -> datetime:
     """Convert a wall-clock time to UTC, stepping over a spring-forward gap."""
     naive = local.replace(tzinfo=None)
@@ -170,6 +177,8 @@ def expand(
     duration = (ends_at - starts_at) if ends_at else timedelta(0)
     occurrences: list[Occurrence] = []
     for local in recurrence:
+        if not _exists(local, zone):
+            continue
         start = _to_utc(local, zone)
         if start >= window_end:
             break
@@ -182,6 +191,8 @@ def next_occurrence(rule: RecurrenceRule, starts_at: datetime, after: datetime) 
     """Return the first occurrence strictly after ``after``, or ``None``."""
     recurrence, zone = _local_rule(rule, starts_at)
     for local in recurrence:
+        if not _exists(local, zone):
+            continue
         start = _to_utc(local, zone)
         if start > after:
             return start

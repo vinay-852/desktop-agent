@@ -22,7 +22,18 @@ class _Handler(BaseHTTPRequestHandler):
     def _serve(self) -> None:
         application: Application = self.server.application  # type: ignore[attr-defined]
         parsed = urlparse(self.path)
-        declared = int(self.headers.get("Content-Length") or 0)
+        if self.headers.get("Transfer-Encoding"):
+            self._reject(400, "Transfer-Encoding is not supported")
+            return
+        lengths = {value.strip() for value in (self.headers.get_all("Content-Length") or [])}
+        if len(lengths) > 1:
+            self._reject(400, "conflicting Content-Length headers")
+            return
+        declared_raw = next(iter(lengths), "")
+        if declared_raw and not declared_raw.isdigit():
+            self._reject(400, "Content-Length must be a non-negative integer")
+            return
+        declared = int(declared_raw) if declared_raw else 0
         too_large = declared > application.settings.max_request_bytes
         body = b"" if too_large else self.rfile.read(declared)
         request = Request(
@@ -48,6 +59,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if payload:
             self.wfile.write(payload)
+
+    def _reject(self, status: int, message: str) -> None:
+        """Answer a malformed request and close the connection."""
+        body = message.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
 
     def _stream(self, response: StreamResponse) -> None:
         """Write a streaming response until the client or the stream stops."""

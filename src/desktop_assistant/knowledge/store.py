@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -396,7 +397,7 @@ class KnowledgeStore:
             "by_status": by_status,
             "chunks": int(chunk_row["count"] or 0),
             "fts_rows": int(fts_row["count"] or 0),
-            "consistent": int(chunk_row["count"] or 0) == int(fts_row["count"] or 0),
+            "consistent": self.fts_consistent(),
         }
 
     def keyword_search(
@@ -471,6 +472,16 @@ class KnowledgeStore:
             .fetchall()
         )
         return "\n\n".join(row["text"] for row in rows)
+
+    def fts_consistent(self) -> bool:
+        """Ask FTS5 to compare its index with the content table (rank 1 check)."""
+        try:
+            self._db.connection().execute(
+                "INSERT INTO chunks_fts(chunks_fts, rank) VALUES ('integrity-check', 1)"
+            )
+        except sqlite3.DatabaseError:
+            return False
+        return True
 
     def repair_fts(self) -> None:
         """Rebuild the full-text index from the stored chunks."""

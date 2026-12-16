@@ -233,6 +233,7 @@ def _create_tasks(state: MeetingState, config: RunnableConfig) -> MeetingState:
     meeting_id = state["meeting_id"]
     existing = deps.services.tasks.list(limit=500)
     created: list[dict[str, Any]] = []
+    skipped: list[str] = []
     for action in state.get("actions", []):
         text = str(action.get("action", "")).strip()
         if not text:
@@ -242,14 +243,18 @@ def _create_tasks(state: MeetingState, config: RunnableConfig) -> MeetingState:
         marker = f"[meeting:{meeting_id} action:{action_fp} owner:{owner}]"
         if any(marker in task.details for task in existing):
             continue
-        task = deps.services.tasks.create(
-            title=text[:500],
-            details=f"{marker} {action.get('quote', '')}".strip(),
-            due_at=action.get("due") or None,
-        )
+        try:
+            task = deps.services.tasks.create(
+                title=text[:500],
+                details=f"{marker} {action.get('quote', '')}".strip(),
+                due_at=action.get("due") or None,
+            )
+        except Exception as exc:  # a bad action must not fail the whole meeting
+            skipped.append(f"action skipped: {exc}")
+            continue
         created.append({"task_id": task.id, "title": task.title, "owner": owner})
-    _record(config, "create_tasks", {"created": created})
-    return {"tasks_created": created}
+    _record(config, "create_tasks", {"created": created, "skipped": skipped})
+    return {"tasks_created": created, "errors": skipped}
 
 
 def _summarise(state: MeetingState, config: RunnableConfig) -> MeetingState:
@@ -269,10 +274,17 @@ def _summarise(state: MeetingState, config: RunnableConfig) -> MeetingState:
     body_lines += [
         f"- {item.get('action', '')} ({item.get('owner', 'unknown')})" for item in actions
     ] or ["- none"]
-    note = deps.services.notes.create(
-        title=f"Meeting notes: {state.get('title', 'Meeting')}",
-        body="\n".join(body_lines),
+    body = "\n".join(body_lines)
+    marker = f"[meeting:{state['meeting_id']}]"
+    title = f"Meeting notes: {state.get('title', 'Meeting')}"
+    existing = next(
+        (note for note in deps.services.notes.list(limit=500) if marker in (note.body or "")),
+        None,
     )
+    if existing is not None:
+        note = deps.services.notes.update(existing.id, title=title, body=f"{body}\n\n{marker}")
+    else:
+        note = deps.services.notes.create(title=title, body=f"{body}\n\n{marker}")
     partial = bool(state.get("errors"))
     result = {
         "meeting_id": state["meeting_id"],

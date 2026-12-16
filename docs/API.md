@@ -34,7 +34,8 @@ this is a single-user local tool, not a multi-user service.
 | Host header | Must name a loopback host, otherwise `403 host_not_allowed` (DNS-rebinding defence) |
 | Origin header | A cross-origin `Origin` is refused with `403 origin_not_allowed`; no CORS headers are ever sent |
 | Token | Constant-time comparison, `401` on mismatch |
-| Request body | Larger than `max_request_bytes` is `413 payload_too_large` |
+| Request body | Larger than `max_request_bytes` is `413 payload_too_large`; chunked transfer encoding, a malformed or negative `Content-Length` and conflicting duplicate lengths are `400` |
+| Framing | Requests must use `Content-Length`; the server does not decode chunked bodies |
 | Rate | More than `rate_limit_per_minute` is `429 rate_limited` with `Retry-After` |
 | Files | Every path is resolved inside a named workspace; escapes are `403 path_not_allowed` |
 
@@ -138,7 +139,8 @@ No version is removed in the same release that introduces its replacement.
 `freq` is `daily`, `weekly` or `monthly`; `interval`, `count` and `until` are optional;
 `byweekday` applies to weekly rules. Expansion happens in the rule's time zone, so the local time
 stays fixed across clock changes and the UTC instant moves. Monthly rules follow RFC 5545: a rule
-on the 31st skips months that do not have a 31st.
+on the 31st skips months that do not have a 31st, and an occurrence that falls in a clock-change gap
+is skipped rather than moved.
 
 Cancel or move one occurrence:
 

@@ -110,7 +110,9 @@ class UploadService:
             len(sha256) != 64 or any(char not in "0123456789abcdefABCDEF" for char in sha256)
         ):
             raise ValidationError("sha256 must be 64 hexadecimal characters", field="sha256")
-        self._files.resolve(workspace, path)  # validates the workspace and the path
+        target = self._files.resolve(workspace, path)  # validates workspace and path
+        if not str(path).strip() or target.is_dir():
+            raise ValidationError("path must name a file", field="path")
         upload_id = f"upl_{uuid4().hex[:16]}"
         part = self._part_path(upload_id)
         part.parent.mkdir(parents=True, exist_ok=True)

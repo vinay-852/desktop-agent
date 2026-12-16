@@ -363,9 +363,11 @@ class Gateway:
 
     def _fallbacks(self, requested: str) -> list[ModelRecord]:
         records: list[ModelRecord] = []
+        seen = {requested}
         for name in self._settings().model_fallbacks:
-            if name == requested:
+            if name in seen:
                 continue
+            seen.add(name)
             record = self._registry.get(name)
             if record is not None:
                 records.append(record)

@@ -173,6 +173,19 @@ class ModelRegistry:
         unknown = set(changes) - allowed
         if unknown:
             raise ValidationError(f"cannot change {', '.join(sorted(unknown))}", field="changes")
+        if "enabled" in changes:
+            value = changes["enabled"]
+            changes["enabled"] = (
+                value.strip().lower() in ("1", "true", "yes", "on")
+                if isinstance(value, str)
+                else bool(value)
+            )
+        for numeric in ("input_price", "output_price"):
+            if numeric in changes:
+                changes[numeric] = float(changes[numeric])
+        for integer in ("context_window", "strength"):
+            if integer in changes:
+                changes[integer] = int(changes[integer])
         checked = self._validate(
             name=name,
             provider=str(changes.get("provider", current.provider)),

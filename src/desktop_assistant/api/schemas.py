@@ -68,6 +68,8 @@ def expected_version(request: Request, body: dict[str, Any]) -> int | None:
         raise ApiError(400, "invalid_version", "version must be an integer")
     if not header:
         return body_version
+    if header.startswith("W/"):
+        header = header[2:].strip()
     try:
         header_version = int(header.strip('"'))
     except ValueError as exc:

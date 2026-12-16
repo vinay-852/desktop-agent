@@ -144,7 +144,10 @@ class Indexer:
                 summary.errors.append({"path": relative_path, "error": str(exc)})
             if progress is not None:
                 progress(position / total)
-        summary.removed = self._store.remove_missing(workspace, keep)
+        if not path:
+            # A partial scan only knows about its own subtree; removing "missing"
+            # documents from the whole workspace would delete the rest of the index.
+            summary.removed = self._store.remove_missing(workspace, keep)
         return summary
 
     def _index_one(

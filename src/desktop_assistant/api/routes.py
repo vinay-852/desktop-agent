@@ -211,7 +211,12 @@ def _health(request: Request, params: dict[str, str], app: Application) -> Respo
 
 def _single(request: Request, payload: dict[str, Any], version: int) -> Response:
     tag = f'"{version}"'
-    if request.header("if-none-match").strip() == tag:
+    candidates = {
+        candidate.strip().strip('"')
+        for candidate in request.header("if-none-match").split(",")
+        if candidate.strip()
+    }
+    if str(version) in candidates:
         return Response.empty(304, {"ETag": tag})
     return Response.json(payload, headers={"ETag": tag})
 
