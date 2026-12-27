@@ -51,6 +51,15 @@
   :root { --rail-w: 64px; }
 }
 
+/* One font, self-hosted. A variable face keeps the weight range in one file. */
+@font-face {
+  font-family: "Inter";
+  src: url("/assets/fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 * { box-sizing: border-box; }
 
 html, body, #root { height: 100%; margin: 0; }
@@ -58,7 +67,7 @@ html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--bg);
   color: var(--text);
-  font: 14px/22px system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 14px/22px "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 button, input, select { font: inherit; color: inherit; }
@@ -124,8 +133,9 @@ button, input, select { font: inherit; color: inherit; }
     white-space: nowrap;
   }
   .rail-item { text-align: center; }
-  .rail-item::before { content: "•"; }
-  .rail-item.active::before { content: "◉"; }
+  /* The marker is decoration: / "•" keeps it out of the accessible name. */
+  .rail-item::before { content: "•" / ""; }
+  .rail-item.active::before { content: "◉" / ""; }
   .rail-brand { font-size: 0; }
   .rail-brand::after { content: "L"; font-size: 16px; }
 }
