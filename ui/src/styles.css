@@ -411,3 +411,42 @@ button, input, select { font: inherit; color: inherit; }
 .diff-marker { display: inline-block; width: 1.2em; color: var(--text-2); }
 .diff-added { background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .diff-removed { background: color-mix(in srgb, var(--danger) 16%, transparent); }
+
+/* ---------- calendar ---------- */
+
+.week { display: grid; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); overflow: hidden; }
+.week-head, .week-body { display: grid; grid-template-columns: 64px repeat(7, 1fr); }
+.week-head { border-bottom: 1px solid var(--border); }
+.week-col-head { padding: 8px; font-size: 12.5px; font-weight: 600; border-left: 1px solid var(--border); }
+.week-gutter { padding: 8px 6px; }
+.hour-label { height: 56px; font-size: 11.5px; color: var(--text-2); }
+.week-col { border-left: 1px solid var(--border); }
+.hour-cell { height: 56px; border-bottom: 1px solid var(--border); padding: 2px; display: grid; gap: 2px; align-content: start; }
+.month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.month-day { min-height: 96px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 6px; display: grid; gap: 4px; align-content: start; }
+.month-day-label { font-size: 11.5px; color: var(--text-2); }
+
+.event { border-radius: 6px; padding: 3px 6px; font-size: 11.5px; background: color-mix(in srgb, var(--teal) 22%, var(--surface)); border-left: 3px solid var(--teal); display: grid; gap: 1px; }
+.event-clash { background: color-mix(in srgb, var(--warn) 18%, var(--surface)); border-left-color: var(--warn); }
+.event-title { font-weight: 600; }
+.event-time { color: var(--text-2); }
+.event-tag { font-size: 11px; color: var(--text-2); }
+.event-tag-warn { color: var(--warn); }
+
+.understood { font-size: 12.5px; background: color-mix(in srgb, var(--ok) 12%, transparent); padding: 8px 10px; border-radius: 8px; margin: 0; }
+.scope { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin: 0; }
+.scope legend { font-size: 12.5px; font-weight: 600; padding: 0 4px; }
+.scope-option { display: flex; gap: 8px; align-items: start; font-size: 12.5px; padding: 4px 0; font-weight: 400; }
+
+/* ---------- files ---------- */
+
+.files-body { display: grid; grid-template-columns: 280px 1fr; gap: var(--gap); align-items: start; }
+@media (max-width: 1279px) { .files-body { grid-template-columns: 1fr; } }
+.folders { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: 16px; }
+.folders h3 { font-size: 12.5px; text-transform: uppercase; color: var(--text-2); margin: 0 0 8px; }
+.workspace-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; }
+.workspace { width: 100%; text-align: left; display: flex; gap: 8px; align-items: start; background: none; border: 1px solid transparent; border-radius: 10px; padding: 6px 8px; cursor: pointer; }
+.workspace.active { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 12%, transparent); }
+.workspace span { display: block; font-size: 12.5px; }
+.browser { display: grid; gap: 8px; }
+.crumbs { font-size: 12.5px; }

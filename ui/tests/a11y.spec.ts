@@ -107,16 +107,77 @@ test("tasks editor has no violations", async ({ page }) => {
   await scan(page, "tasks-editor");
 });
 
+test("calendar has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  const start = new Date();
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7) + 2);
+  start.setHours(15, 0, 0, 0);
+  await page.route("**/api/v1/calendar*", (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        items: [
+          {
+            event_id: "evt_1", series_id: "ser_1", title: "Hello Foods weekly",
+            start: start.toISOString(), end: new Date(start.getTime() + 3_600_000).toISOString(),
+            local_start: start.toISOString(), local_end: null, timezone: "Europe/Zurich",
+            location: "", is_exception: false,
+          },
+        ],
+        count: 1,
+        conflicts: [],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Calendar", exact: true }).click();
+  await expect(page.locator(".event").first()).toBeVisible();
+  await scan(page, "calendar");
+});
+
+test("files has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/workspaces*", (r) =>
+    r.fulfill({ status: 200, json: { items: [{ name: "alpha", path: "/home/me/Work/Alpha" }] } }),
+  );
+  await page.route("**/api/v1/files*", (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        workspace: "alpha",
+        path: "",
+        items: [
+          { name: "Reports", type: "dir", size: 4096, modified: "2026-03-01T09:10:00Z" },
+          { name: "Risks.md", type: "file", size: 6144, modified: "2026-03-01T09:00:00Z" },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Files", exact: true }).click();
+  await page.locator(".folders").getByRole("button", { name: /alpha/ }).click();
+  await expect(page.getByText("Risks.md")).toBeVisible();
+  await scan(page, "files");
+});
+
 test("a 2 px focus ring is present and never removed", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);
   await page.goto("/");
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+
+  // Focus a known control rather than relying on tab order, which depends on
+  // whatever rendered first.
+  await page.getByRole("button", { name: "Chat", exact: true }).focus();
   await page.keyboard.press("Tab");
+
   const outline = await page.evaluate(() => {
     const el = document.activeElement as HTMLElement | null;
     if (!el) return null;
     const style = getComputedStyle(el);
-    return { width: style.outlineWidth, style: style.outlineStyle };
+    return { width: style.outlineWidth, style: style.outlineStyle, tag: el.tagName };
   });
   expect(outline).not.toBeNull();
   expect(outline!.width).toBe("2px");

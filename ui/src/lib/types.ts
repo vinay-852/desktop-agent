@@ -29,3 +29,44 @@ export type Note = {
 
 // Every list endpoint answers with this envelope.
 export type Collection<T> = { items: T[]; count: number };
+
+// One event or series instance, already expanded by the backend. The client
+// never computes an occurrence: it renders what the server returns.
+export type Occurrence = {
+  event_id: string;
+  series_id: string | null;
+  title: string;
+  start: string;
+  end: string | null;
+  local_start: string;
+  local_end: string | null;
+  timezone: string;
+  location: string;
+  is_exception: boolean;
+};
+
+export type Conflict = { first: string; second: string; start: string; end: string };
+
+export type CalendarWindow = {
+  items: Occurrence[];
+  count: number;
+  conflicts: Conflict[];
+};
+
+export type Workspace = { name: string; path: string };
+
+export type FileEntry = {
+  name: string;
+  type: "dir" | "file";
+  size: number;
+  modified: string;
+};
+
+export type Recurrence = {
+  freq: "daily" | "weekly" | "monthly";
+  interval?: number;
+  count?: number;
+  until?: string;
+  byweekday?: string[];
+  timezone?: string;
+};

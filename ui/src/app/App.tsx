@@ -9,6 +9,8 @@ import { ChatWelcome } from "../screens/ChatWelcome";
 import { SettingsScreen } from "../screens/Settings";
 import { TasksScreen } from "../screens/Tasks";
 import { NotesScreen } from "../screens/Notes";
+import { CalendarScreen } from "../screens/Calendar";
+import { FilesScreen } from "../screens/Files";
 import { api, tokenStore } from "../lib/api";
 import { connectMachine } from "../flows/connect/machine";
 import type { ReadState } from "../lib/state";
@@ -22,6 +24,8 @@ const TITLES: Partial<Record<Destination, string>> = {
   settings: "Settings",
   tasks: "Tasks",
   notes: "Notes",
+  calendar: "Calendar",
+  files: "Files",
 };
 
 function Placeholder({ name }: { name: string }) {
@@ -74,7 +78,9 @@ function AppInner() {
       {destination === "settings" ? <SettingsScreen /> : null}
       {destination === "tasks" ? <TasksScreen /> : null}
       {destination === "notes" ? <NotesScreen /> : null}
-      {!["chat", "settings", "tasks", "notes"].includes(destination) ? (
+      {destination === "calendar" ? <CalendarScreen /> : null}
+      {destination === "files" ? <FilesScreen /> : null}
+      {!["chat", "settings", "tasks", "notes", "calendar", "files"].includes(destination) ? (
         <Placeholder name={TITLES[destination] ?? destination} />
       ) : null}
     </Shell>
