@@ -48,7 +48,7 @@ async function openEntry(page: import("@playwright/test").Page, extra: Record<st
   for (const [pattern, body] of Object.entries(extra)) {
     await page.route(`**${pattern}`, (r) => r.fulfill({ status: 200, json: body }));
   }
-  await page.getByRole("button", { name: "Workflows", exact: true }).click();
+  await page.getByRole("button", { name: "Assistants", exact: true }).click();
 }
 
 test("a request shows which assistants took it and why", async ({ page }) => {

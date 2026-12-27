@@ -15,6 +15,8 @@ const FilesScreen = lazy(() => import("../screens/Files").then((m) => ({ default
 const JobsScreen = lazy(() => import("../screens/Jobs").then((m) => ({ default: m.JobsScreen })));
 const UploadsScreen = lazy(() => import("../screens/Uploads").then((m) => ({ default: m.UploadsScreen })));
 const ModelsScreen = lazy(() => import("../screens/Models").then((m) => ({ default: m.ModelsScreen })));
+const MonitoringScreen = lazy(() => import("../screens/Monitoring").then((m) => ({ default: m.MonitoringScreen })));
+const WorkflowsScreen = lazy(() => import("../screens/Workflows").then((m) => ({ default: m.WorkflowsScreen })));
 const EntryPointScreen = lazy(() => import("../screens/EntryPoint").then((m) => ({ default: m.EntryPointScreen })));
 const ApprovalsScreen = lazy(() => import("../screens/Approvals").then((m) => ({ default: m.ApprovalsScreen })));
 const AuditScreen = lazy(() => import("../screens/Audit").then((m) => ({ default: m.AuditScreen })));
@@ -109,27 +111,22 @@ function AppInner() {
     >
       <Suspense fallback={<div className="placeholder"><p className="state-hint">Loading…</p></div>}>
       {destination === "chat" ? <ChatScreen /> : null}
-      {destination === "settings" ? <SettingsScreen /> : null}
       {destination === "tasks" ? <TasksScreen /> : null}
       {destination === "notes" ? <NotesScreen /> : null}
       {destination === "calendar" ? <CalendarScreen /> : null}
       {destination === "files" ? <FilesScreen /> : null}
-      {destination === "jobs" ? <JobsScreen /> : null}
-      {destination === "documents" ? <UploadsScreen /> : null}
-      {destination === "models" ? <ModelsScreen /> : null}
-      {destination === "usage" ? <CostScreen /> : null}
-      {destination === "documents" || destination === "runs" ? null : null}
+      {destination === "documents" ? <KnowledgeScreen /> : null}
+      {destination === "jobs" ? <JobsScreen uploads={<UploadsScreen />} /> : null}
       {destination === "runs" ? <RunsScreen /> : null}
-      {destination === "workflows" ? <EntryPointScreen /> : null}
-      {destination === "memory" ? <MemoryScreen /> : null}
+      {destination === "workflows" ? <WorkflowsScreen /> : null}
+      {destination === "assistants" ? <EntryPointScreen /> : null}
       {destination === "approvals" ? <ApprovalsScreen /> : null}
       {destination === "audit" ? <AuditScreen /> : null}
+      {destination === "memory" ? <MemoryScreen /> : null}
       {destination === "rules" ? <PrivacyScreen /> : null}
-      {destination === "assistants" ? <KnowledgeScreen /> : null}
-      {!["chat", "settings", "tasks", "notes", "calendar", "files", "jobs", "documents", "models", "usage",
-        "runs", "memory", "approvals", "audit", "rules", "workflows"].includes(destination) ? (
-        <Placeholder name={TITLES[destination] ?? destination} />
-      ) : null}
+      {destination === "usage" ? <CostScreen /> : null}
+      {destination === "models" ? <ModelsScreen /> : null}
+      {destination === "settings" ? <SettingsScreen /> : null}
       </Suspense>
     </Shell>
   );

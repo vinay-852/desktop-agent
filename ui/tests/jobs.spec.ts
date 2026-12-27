@@ -92,7 +92,7 @@ test("an empty queue says so", async ({ page }) => {
 
 test("an unsafe file is refused with a reason and never uploaded", async ({ page }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Documents", exact: true }).click();
+  await page.getByRole("button", { name: "Jobs", exact: true }).click();
   const uploads: string[] = [];
   await page.route("**/api/v1/uploads*", (r) => {
     uploads.push(r.request().url());
@@ -111,7 +111,7 @@ test("an unsafe file is refused with a reason and never uploaded", async ({ page
 
 test("an allowed file uploads and reaches done", async ({ page }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Documents", exact: true }).click();
+  await page.getByRole("button", { name: "Jobs", exact: true }).click();
   await page.route("**/api/v1/uploads", (r) =>
     r.fulfill({ status: 201, json: { id: "up_1", workspace: "workspace", path: "notes.pdf", size: 4, received: 0, status: "open" } }),
   );

@@ -35,10 +35,19 @@ export const tokenStore = {
     }
   },
   set(token: string): void {
-    sessionStorage.setItem(TOKEN_KEY, token);
+    try {
+      sessionStorage.setItem(TOKEN_KEY, token);
+    } catch {
+      // Storage can be unavailable (a sandboxed frame, a locked-down browser).
+      // The token still works for this page's lifetime; it is simply not kept.
+    }
   },
   clear(): void {
-    sessionStorage.removeItem(TOKEN_KEY);
+    try {
+      sessionStorage.removeItem(TOKEN_KEY);
+    } catch {
+      /* nothing to clear */
+    }
   },
 };
 

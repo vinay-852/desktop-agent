@@ -15,7 +15,7 @@ const STATUS_LABEL: Record<string, string> = {
   dead: "Gave up",
 };
 
-export function JobsScreen() {
+export function JobsScreen({ uploads }: { uploads?: React.ReactNode } = {}) {
   const [tab, setTab] = useState<string>("");
 
   const queue = useQuery({
@@ -88,6 +88,8 @@ export function JobsScreen() {
           </button>
         ))}
       </div>
+
+      {uploads}
 
       <ReadStateView
         state={state}

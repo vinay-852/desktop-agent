@@ -5,7 +5,11 @@ import { defineConfig, devices } from "@playwright/test";
 // process and stays deterministic.
 export default defineConfig({
   testDir: "./tests",
-  fullyParallel: true,
+  // Files run in parallel; tests inside a file do not. Several specs mutate
+  // shared app state (the dry-run store, the selected record) and a fully
+  // parallel run made them interfere.
+  fullyParallel: false,
+  workers: process.env.CI ? 2 : 4,
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: process.env.CI ? "line" : [["list"]],

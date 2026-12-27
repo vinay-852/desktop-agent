@@ -220,7 +220,7 @@ test("knowledge has no violations", async ({ page }) => {
     }),
   );
   await page.goto("/");
-  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await expect(page.getByRole("rowheader", { name: "Reports/budget.xlsx" })).toBeVisible();
   await scan(page, "knowledge-index");
 });
@@ -244,7 +244,7 @@ test("contradictions have no violations", async ({ page }) => {
   );
   await page.route("**/api/v1/eval/runs*", (r) => r.fulfill({ status: 200, json: { items: [], count: 0 } }));
   await page.goto("/");
-  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await page.getByRole("radio", { name: "Contradictions & quality" }).click();
   await expect(page.locator(".source-card").first()).toBeVisible();
   await scan(page, "knowledge-contradictions");
@@ -284,6 +284,28 @@ test("privacy has no violations", async ({ page }) => {
   await page.getByRole("button", { name: "Rules", exact: true }).click();
   await expect(page.getByText("Erase my data")).toBeVisible();
   await scan(page, "privacy");
+});
+
+test("the workflow canvas has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/workflows/runs?**", (r) => r.fulfill({ status: 200, json: { items: [], count: 0 } }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Workflows", exact: true }).click();
+  await expect(page.locator(".step-buttons button").first()).toBeVisible();
+  await scan(page, "workflows");
+});
+
+test("the entry point has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/assistants", (r) =>
+    r.fulfill({ status: 200, json: { items: [{ name: "chat", description: "General conversation." }] } }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "One place to ask" })).toBeVisible();
+  await scan(page, "entry-point");
 });
 
 test("a 2 px focus ring is present and never removed", async ({ page }) => {

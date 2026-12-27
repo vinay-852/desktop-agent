@@ -24,7 +24,7 @@ async function openKnowledge(page: import("@playwright/test").Page, extra: Recor
   for (const [pattern, body] of Object.entries(extra)) {
     await page.route(`**${pattern}`, (r) => r.fulfill({ status: 200, json: body }));
   }
-  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
 }
 
 test("the index shows counts and per-document status", async ({ page }) => {
@@ -52,7 +52,7 @@ test("an empty index shows the empty state", async ({ page }) => {
   await page.route("**/api/v1/index*", (r) =>
     r.fulfill({ status: 200, json: { documents: 0, chunks: 0, by_status: {}, documents_detail: [] } }),
   );
-  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await expect(page.getByText("No folders indexed yet")).toBeVisible();
 });
 

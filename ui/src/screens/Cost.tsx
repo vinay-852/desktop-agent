@@ -19,7 +19,7 @@ export function tokens(value: number): string {
   return new Intl.NumberFormat("en-US").format(value);
 }
 
-export function CostScreen() {
+export function CostScreen({ monitoring }: { monitoring?: React.ReactNode } = {}) {
   const totals = useQuery({ queryKey: ["costs"], queryFn: () => request<CostTotals>("/costs") });
   const calls = useQuery({
     queryKey: ["llm-calls"],
@@ -46,6 +46,7 @@ export function CostScreen() {
           <p className="muted">Everything the models cost, down to a single message.</p>
         </div>
       </header>
+      {monitoring}
 
       <div className="stat-row">
         <div className="stat">

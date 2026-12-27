@@ -321,3 +321,7 @@ export type AssistantReply = {
   dry_run?: boolean;
   warnings?: string[];
 };
+
+export type GraphNode = { id: string; label: string; kind: "trigger" | "assistant" | "condition" | "loop" | "subworkflow" | "end" };
+export type GraphEdge = { from: string; to: string; kind: "normal" | "yes" | "no" };
+export type WorkflowGraph = { kind: string; title: string; nodes: GraphNode[]; edges: GraphEdge[] };
