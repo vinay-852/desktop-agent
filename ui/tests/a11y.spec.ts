@@ -250,6 +250,42 @@ test("contradictions have no violations", async ({ page }) => {
   await scan(page, "knowledge-contradictions");
 });
 
+test("approval dialog has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/approvals", (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        count: 1,
+        items: [
+          {
+            id: "apr_1", assistant: "Calendar assistant", action: "send 3 invites",
+            args: { to: "Rohan" }, reason: "R3 · needs approval", status: "pending",
+            conversation_id: null, result: null, created_at: new Date().toISOString(), decided_at: null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Approvals", exact: true }).click();
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await scan(page, "approval-dialog");
+});
+
+test("privacy has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/alerts*", (r) => r.fulfill({ status: 200, json: { items: [], count: 0 } }));
+  await page.route("**/api/v1/data/summary*", (r) => r.fulfill({ status: 200, json: { tasks: 143 } }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Rules", exact: true }).click();
+  await expect(page.getByText("Erase my data")).toBeVisible();
+  await scan(page, "privacy");
+});
+
 test("a 2 px focus ring is present and never removed", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);

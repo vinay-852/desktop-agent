@@ -261,3 +261,48 @@ export type MemoryExplain = {
 };
 
 export type MeetingTrend = { owner: string; open: number; done: number };
+
+export type Approval = {
+  id: string;
+  assistant: string;
+  action: string;
+  args: Record<string, unknown>;
+  reason: string;
+  status: string;
+  conversation_id: string | null;
+  result: Record<string, unknown> | null;
+  created_at: string;
+  decided_at: string | null;
+};
+
+export type AuditEntry = {
+  id: number;
+  seq: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  outcome: string;
+  detail: string;
+  prev_hash: string;
+  hash: string;
+};
+
+export type AuditVerify = {
+  valid: boolean;
+  entries: number;
+  broken_at?: number;
+  reason?: string;
+};
+
+export type Alert = {
+  id: number;
+  kind: string;
+  message: string;
+  detail: string;
+  status: string;
+  created_at: string;
+  acknowledged_at: string | null;
+};
+
+export type DataSummary = Record<string, unknown>;

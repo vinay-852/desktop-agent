@@ -117,3 +117,33 @@ export async function signIn(page: Page) {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Main" }).waitFor();
 }
+
+/**
+ * Register mock routes in the order Playwright actually resolves them.
+ *
+ * Playwright matches the MOST RECENTLY registered route, so a broad pattern
+ * registered after a specific one shadows it. That has produced silent, flaky
+ * test failures three times in this suite, so routes are now always registered
+ * by ascending specificity: the shortest pattern first, the longest last.
+ */
+export async function mockRoutes(
+  page: Page,
+  routes: Record<string, { status?: number; body: unknown } | ((r: import("@playwright/test").Route) => Promise<unknown>)>,
+): Promise<void> {
+  const patterns = Object.keys(routes).sort((a, b) => a.length - b.length);
+  for (const pattern of patterns) {
+    const reply = routes[pattern]!;
+    if (typeof reply === "function") {
+      await page.route(`**${pattern}`, reply);
+    } else {
+      await page.route(`**${pattern}`, (r) =>
+        r.fulfill({ status: reply.status ?? 200, json: reply.body }),
+      );
+    }
+  }
+}
+
+/** The order `mockRoutes` uses, exported so a test can assert the invariant. */
+export function routeOrder(patterns: string[]): string[] {
+  return [...patterns].sort((a, b) => a.length - b.length);
+}

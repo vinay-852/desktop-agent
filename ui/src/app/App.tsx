@@ -15,6 +15,9 @@ const FilesScreen = lazy(() => import("../screens/Files").then((m) => ({ default
 const JobsScreen = lazy(() => import("../screens/Jobs").then((m) => ({ default: m.JobsScreen })));
 const UploadsScreen = lazy(() => import("../screens/Uploads").then((m) => ({ default: m.UploadsScreen })));
 const ModelsScreen = lazy(() => import("../screens/Models").then((m) => ({ default: m.ModelsScreen })));
+const ApprovalsScreen = lazy(() => import("../screens/Approvals").then((m) => ({ default: m.ApprovalsScreen })));
+const AuditScreen = lazy(() => import("../screens/Audit").then((m) => ({ default: m.AuditScreen })));
+const PrivacyScreen = lazy(() => import("../screens/Privacy").then((m) => ({ default: m.PrivacyScreen })));
 const RunsScreen = lazy(() => import("../screens/Runs").then((m) => ({ default: m.RunsScreen })));
 const MemoryScreen = lazy(() => import("../screens/Memory").then((m) => ({ default: m.MemoryScreen })));
 const KnowledgeScreen = lazy(() => import("../screens/Knowledge").then((m) => ({ default: m.KnowledgeScreen })));
@@ -28,6 +31,7 @@ import { Suspense, lazy } from "react";
 
 import { api, tokenStore } from "../lib/api";
 import { connectMachine } from "../flows/connect/machine";
+import { dryRunStore, useDryRun } from "./dryrun";
 import type { ReadState } from "../lib/state";
 
 const queryClient = new QueryClient({
@@ -56,8 +60,16 @@ function Placeholder({ name }: { name: string }) {
   );
 }
 
+const DRY_RUN_BANNER = {
+  id: "dry-run",
+  severity: "purple" as const,
+  message: "👁 Dry run is on. Nothing will be changed.",
+  action: { label: "Turn off", onClick: () => dryRunStore.set(false) },
+};
+
 function AppInner() {
   const [session, send] = useMachine(connectMachine);
+  const dryRun = useDryRun();
   const [destination, setDestination] = useState<Destination>("chat");
   const [banners, setBanners] = useState<Banner[]>([]);
   const [welcome, setWelcome] = useState<ReadState<never[]>>({ status: "loading" });
@@ -91,7 +103,7 @@ function AppInner() {
       onNavigate={setDestination}
       title={TITLES[destination] ?? destination[0]!.toUpperCase() + destination.slice(1)}
       connected={connected}
-      banners={[]}
+      banners={dryRun ? [DRY_RUN_BANNER] : []}
     >
       <Suspense fallback={<div className="placeholder"><p className="state-hint">Loading…</p></div>}>
       {destination === "chat" ? <ChatScreen /> : null}
@@ -107,8 +119,12 @@ function AppInner() {
       {destination === "documents" || destination === "runs" ? null : null}
       {destination === "runs" ? <RunsScreen /> : null}
       {destination === "memory" ? <MemoryScreen /> : null}
+      {destination === "approvals" ? <ApprovalsScreen /> : null}
+      {destination === "audit" ? <AuditScreen /> : null}
+      {destination === "rules" ? <PrivacyScreen /> : null}
       {destination === "assistants" ? <KnowledgeScreen /> : null}
-      {!["chat", "settings", "tasks", "notes", "calendar", "files", "jobs", "documents", "models", "usage"].includes(destination) ? (
+      {!["chat", "settings", "tasks", "notes", "calendar", "files", "jobs", "documents", "models", "usage",
+        "runs", "memory", "approvals", "audit", "rules"].includes(destination) ? (
         <Placeholder name={TITLES[destination] ?? destination} />
       ) : null}
       </Suspense>
