@@ -602,3 +602,19 @@ progress { width: 100%; height: 8px; }
 .pii-token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; background: var(--bg); }
 .alert-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 12.5px; }
 .summary-list { margin: 0; padding-left: 18px; font-size: 12.5px; }
+
+/* ---------- entry point and assistants ---------- */
+
+.entry .segmented { margin-bottom: 10px; }
+.entry .ask-row { margin-bottom: 10px; }
+.routing-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: 12px 16px; margin-bottom: 10px; font-size: 12.5px; }
+.routing-card p { margin: 0 0 6px; }
+.routing-card ul { margin: 0 0 6px; padding-left: 18px; }
+.assistants { margin-top: 12px; }
+.assistants h3 { font-size: 12.5px; text-transform: uppercase; color: var(--text-2); margin: 0 0 8px; }
+.assistant-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.assistant-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; }
+.switch { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
+.switch input { width: 34px; height: 20px; }
+
+.sandbox-frame { width: 100%; height: 320px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }

@@ -306,3 +306,18 @@ export type Alert = {
 };
 
 export type DataSummary = Record<string, unknown>;
+
+export type AssistantInfo = { name: string; description: string };
+
+export type AssistantReply = {
+  reply: string;
+  conversation_id: string | null;
+  model: string;
+  usage: { tokens_in: number; tokens_out: number; cost_usd: number };
+  attempts?: unknown[];
+  tools_used?: string[];
+  sources?: unknown[];
+  conflicts?: unknown[];
+  dry_run?: boolean;
+  warnings?: string[];
+};
