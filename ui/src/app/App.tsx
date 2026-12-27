@@ -11,6 +11,9 @@ import { TasksScreen } from "../screens/Tasks";
 import { NotesScreen } from "../screens/Notes";
 import { CalendarScreen } from "../screens/Calendar";
 import { FilesScreen } from "../screens/Files";
+import { ChatScreen } from "../screens/Chat";
+import { JobsScreen } from "../screens/Jobs";
+import { UploadsScreen } from "../screens/Uploads";
 import { api, tokenStore } from "../lib/api";
 import { connectMachine } from "../flows/connect/machine";
 import type { ReadState } from "../lib/state";
@@ -26,6 +29,8 @@ const TITLES: Partial<Record<Destination, string>> = {
   notes: "Notes",
   calendar: "Calendar",
   files: "Files",
+  jobs: "Jobs",
+  documents: "Uploads",
 };
 
 function Placeholder({ name }: { name: string }) {
@@ -74,13 +79,15 @@ function AppInner() {
       connected={connected}
       banners={[]}
     >
-      {destination === "chat" ? <ChatWelcome state={welcome} /> : null}
+      {destination === "chat" ? <ChatScreen /> : null}
       {destination === "settings" ? <SettingsScreen /> : null}
       {destination === "tasks" ? <TasksScreen /> : null}
       {destination === "notes" ? <NotesScreen /> : null}
       {destination === "calendar" ? <CalendarScreen /> : null}
       {destination === "files" ? <FilesScreen /> : null}
-      {!["chat", "settings", "tasks", "notes", "calendar", "files"].includes(destination) ? (
+      {destination === "jobs" ? <JobsScreen /> : null}
+      {destination === "documents" ? <UploadsScreen /> : null}
+      {!["chat", "settings", "tasks", "notes", "calendar", "files", "jobs", "documents"].includes(destination) ? (
         <Placeholder name={TITLES[destination] ?? destination} />
       ) : null}
     </Shell>

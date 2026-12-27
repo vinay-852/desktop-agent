@@ -70,3 +70,35 @@ export type Recurrence = {
   byweekday?: string[];
   timezone?: string;
 };
+
+export type Job = {
+  id: string;
+  kind: string;
+  status: string;
+  priority: number;
+  progress: number;
+  attempts: number;
+  max_attempts: number;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  payload: Record<string, unknown>;
+};
+
+export type QueueState = {
+  running: number;
+  waiting: number;
+  failed: number;
+  finished: number;
+  paused: boolean;
+  workers: number;
+};
+
+export type Upload = {
+  id: string;
+  workspace: string;
+  path: string;
+  size: number;
+  received: number;
+  status: string;
+};

@@ -162,6 +162,49 @@ test("files has no violations", async ({ page }) => {
   await scan(page, "files");
 });
 
+test("chat has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await scan(page, "chat");
+});
+
+test("jobs has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/queue*", (r) =>
+    r.fulfill({ status: 200, json: { running: 1, waiting: 0, failed: 0, finished: 2, paused: false, workers: 2 } }),
+  );
+  await page.route("**/api/v1/jobs**", (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        items: [
+          {
+            id: "job_1", kind: "import.documents", status: "running", priority: 5, progress: 0.5,
+            attempts: 1, max_attempts: 5, error: null, created_at: "2026-03-01T09:00:00Z",
+            updated_at: "2026-03-01T09:00:00Z", payload: {},
+          },
+        ],
+        count: 1,
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Jobs", exact: true }).click();
+  await expect(page.locator("tbody .badge")).toBeVisible();
+  await scan(page, "jobs");
+});
+
+test("uploads has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
+  await scan(page, "uploads");
+});
+
 test("a 2 px focus ring is present and never removed", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);
