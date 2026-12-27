@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request } from "../lib/api";
 import { openStream, type StreamController } from "../lib/stream";
+import { SafeMarkdown } from "../components/SafeMarkdown";
 
 type Phase = "idle" | "sending" | "streaming" | "stopped" | "dropped" | "resumed" | "done" | "failed";
 
@@ -119,12 +120,16 @@ export function ChatScreen() {
           const isLast = index === messages.length - 1;
           return (
             <article key={index} className={`bubble bubble-${message.role}`}>
-              <p className="bubble-text">
-                {message.text}
-                {message.role === "assistant" && isLast && phase === "streaming" ? (
-                  <span className="cursor" aria-hidden="true">{CURSOR}</span>
-                ) : null}
-              </p>
+              {message.role === "assistant" ? (
+                <div className="bubble-text">
+                  <SafeMarkdown>{message.text}</SafeMarkdown>
+                  {isLast && phase === "streaming" ? (
+                    <span className="cursor" aria-hidden="true">{CURSOR}</span>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="bubble-text">{message.text}</p>
+              )}
               {message.role === "assistant" && isLast ? <StreamNote phase={phase} onContinue={continueFromHere} /> : null}
             </article>
           );

@@ -488,3 +488,41 @@ progress { width: 100%; height: 8px; }
 .upload-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .upload-row { display: flex; gap: 12px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; }
 .upload-name { flex: 1; }
+
+/* ---------- markdown and code ---------- */
+
+.markdown { font-size: 13.5px; line-height: 1.55; }
+.markdown p { margin: 0 0 8px; }
+.markdown p:last-child { margin-bottom: 0; }
+.markdown h1, .markdown h2, .markdown h3 { font-size: 14px; margin: 8px 0 4px; }
+.markdown ul, .markdown ol { margin: 0 0 8px; padding-left: 20px; }
+.markdown table { border-collapse: collapse; margin: 0 0 8px; }
+.markdown th, .markdown td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+.markdown code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+.markdown a { color: var(--link-strong); }
+
+.link-blocked { display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--warn); color: var(--warn); border-radius: 99px; padding: 1px 8px; font-size: 12px; }
+
+.code-block { margin: 8px 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.code-block figcaption { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 4px 10px; background: var(--bg); font-size: 11.5px; }
+.code-block pre { margin: 0; padding: 10px; overflow: auto; font-size: 12px; line-height: 1.5; }
+
+/* ---------- charts ---------- */
+
+.chart { margin: 0 0 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: 12px 16px; }
+.chart figcaption { display: grid; gap: 2px; margin-bottom: 8px; font-size: 12.5px; }
+.chart-body { color: var(--text); }
+.range-list { display: grid; gap: 6px; margin-top: 8px; }
+.range-row { display: grid; grid-template-columns: 120px 1fr 56px; gap: 8px; align-items: center; font-size: 12px; }
+.range-track { position: relative; height: 8px; background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 99px; }
+.range-band { position: absolute; top: 0; height: 8px; background: color-mix(in srgb, var(--teal) 35%, transparent); border-radius: 99px; }
+.range-dot { position: absolute; top: -2px; width: 12px; height: 12px; border-radius: 50%; background: var(--primary); transform: translateX(-50%); }
+.range-value { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- models and cost ---------- */
+
+.fallback-order { margin-top: 12px; }
+.fallback-order h3 { font-size: 12.5px; text-transform: uppercase; color: var(--text-2); margin: 0 0 6px; }
+.panel-bad { border: 1px solid var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); border-radius: var(--r-card); padding: 12px 16px; margin-top: 12px; }
+.panel-bad p { margin: 0 0 6px; }
+.attempts { margin: 0 0 8px; padding-left: 18px; font-size: 12.5px; }

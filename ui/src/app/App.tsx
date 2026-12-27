@@ -6,14 +6,23 @@ import { Toaster } from "sonner";
 import { Shell, type Banner, type Destination } from "./Shell";
 import { ConnectScreen } from "../flows/connect/ConnectScreen";
 import { ChatWelcome } from "../screens/ChatWelcome";
+
+// Routes load on demand: the design's budget is for the initial JavaScript, and
+// the markdown renderer and charts are the heaviest parts of the app.
+const ChatScreen = lazy(() => import("../screens/Chat").then((m) => ({ default: m.ChatScreen })));
+const CalendarScreen = lazy(() => import("../screens/Calendar").then((m) => ({ default: m.CalendarScreen })));
+const FilesScreen = lazy(() => import("../screens/Files").then((m) => ({ default: m.FilesScreen })));
+const JobsScreen = lazy(() => import("../screens/Jobs").then((m) => ({ default: m.JobsScreen })));
+const UploadsScreen = lazy(() => import("../screens/Uploads").then((m) => ({ default: m.UploadsScreen })));
+const ModelsScreen = lazy(() => import("../screens/Models").then((m) => ({ default: m.ModelsScreen })));
+const CostScreen = lazy(() => import("../screens/Cost").then((m) => ({ default: m.CostScreen })));
 import { SettingsScreen } from "../screens/Settings";
 import { TasksScreen } from "../screens/Tasks";
 import { NotesScreen } from "../screens/Notes";
-import { CalendarScreen } from "../screens/Calendar";
-import { FilesScreen } from "../screens/Files";
-import { ChatScreen } from "../screens/Chat";
-import { JobsScreen } from "../screens/Jobs";
-import { UploadsScreen } from "../screens/Uploads";
+
+import { Suspense, lazy } from "react";
+
+
 import { api, tokenStore } from "../lib/api";
 import { connectMachine } from "../flows/connect/machine";
 import type { ReadState } from "../lib/state";
@@ -31,6 +40,8 @@ const TITLES: Partial<Record<Destination, string>> = {
   files: "Files",
   jobs: "Jobs",
   documents: "Uploads",
+  models: "Models",
+  usage: "Usage & cost",
 };
 
 function Placeholder({ name }: { name: string }) {
@@ -79,6 +90,7 @@ function AppInner() {
       connected={connected}
       banners={[]}
     >
+      <Suspense fallback={<div className="placeholder"><p className="state-hint">Loading…</p></div>}>
       {destination === "chat" ? <ChatScreen /> : null}
       {destination === "settings" ? <SettingsScreen /> : null}
       {destination === "tasks" ? <TasksScreen /> : null}
@@ -87,9 +99,12 @@ function AppInner() {
       {destination === "files" ? <FilesScreen /> : null}
       {destination === "jobs" ? <JobsScreen /> : null}
       {destination === "documents" ? <UploadsScreen /> : null}
-      {!["chat", "settings", "tasks", "notes", "calendar", "files", "jobs", "documents"].includes(destination) ? (
+      {destination === "models" ? <ModelsScreen /> : null}
+      {destination === "usage" ? <CostScreen /> : null}
+      {!["chat", "settings", "tasks", "notes", "calendar", "files", "jobs", "documents", "models", "usage"].includes(destination) ? (
         <Placeholder name={TITLES[destination] ?? destination} />
       ) : null}
+      </Suspense>
     </Shell>
   );
 }

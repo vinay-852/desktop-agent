@@ -102,3 +102,46 @@ export type Upload = {
   received: number;
   status: string;
 };
+
+export type ModelRecord = {
+  name: string;
+  provider: string;
+  model_id: string;
+  base_url: string;
+  input_price: number;
+  output_price: number;
+  context_window: number;
+  strength: number;
+  enabled: boolean;
+  kind: string;
+  key_configured: boolean;
+};
+
+export type ModelsResponse = { items: ModelRecord[]; default: string | null; fallbacks: string[] };
+
+export type CallRecord = {
+  id: number;
+  model: string;
+  provider: string;
+  status: string;
+  attempt: number;
+  error_kind: string | null;
+  error: string | null;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  duration_ms: number | null;
+  usage_estimated: boolean;
+  conversation_id: string | null;
+  assistant: string;
+  created_at: string;
+};
+
+export type CostTotals = {
+  calls: number;
+  failed: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  by_model: { model: string; calls: number; cost_usd: number }[];
+};
