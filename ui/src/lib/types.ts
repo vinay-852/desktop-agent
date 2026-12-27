@@ -201,3 +201,63 @@ export type EvalRun = {
   mrr: number;
   details: string;
 };
+
+export type WorkflowRun = {
+  id: string;
+  kind: string;
+  status: string;
+  input: Record<string, unknown>;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  partial: boolean;
+  parent_id: string | null;
+  branch_of_step: number | null;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+};
+
+export type WorkflowStep = {
+  id: number;
+  run_id: string;
+  seq: number;
+  node: string;
+  state: string;
+  status: string;
+  error: string | null;
+  created_at: string;
+};
+
+export type RunCompare = {
+  left: { id: string; status: string; result: Record<string, unknown>; partial: boolean };
+  right: { id: string; status: string; result: Record<string, unknown>; partial: boolean };
+  differing_keys: string[];
+};
+
+export type Memory = {
+  id: string;
+  kind: string;
+  subject: string;
+  content: string;
+  confidence: number;
+  source_type: string;
+  source_ref: string;
+  status: string;
+  last_confirmed_at: string | null;
+  created_at: string;
+};
+
+export type MemoryExplain = {
+  memory: Memory;
+  provenance: {
+    source_type: string;
+    source_ref: string;
+    confidence: number;
+    created_at: string;
+    last_confirmed_at: string | null;
+    history: { version: number; kind: string; at: string; actor: string | null }[];
+  };
+  conflicts: { id: number; memory_a: string; memory_b: string; status: string }[];
+};
+
+export type MeetingTrend = { owner: string; open: number; done: number };
