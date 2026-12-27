@@ -57,6 +57,17 @@ class WorkflowRunner:
         self._enqueue(run.id)
         return run
 
+    def submit_definition(
+        self, definition_id: str, definition: dict[str, Any], payload: dict[str, Any]
+    ) -> WorkflowRun:
+        """Queue a run of a saved workflow, pinned to the version it started from."""
+        run = self._store.create(
+            f"user:{definition_id}",
+            {"_input": payload, "_definition": definition},
+        )
+        self._enqueue(run.id)
+        return run
+
     def _enqueue(self, run_id: str) -> None:
         self._queue.enqueue(
             "workflow.run",
@@ -68,7 +79,8 @@ class WorkflowRunner:
     def execute(self, run_id: str) -> dict[str, Any]:
         """Run or resume a workflow, checkpointing every node."""
         run = self._store.require(run_id)
-        if run.kind not in GRAPHS:
+        definition = run.input.get("_definition")
+        if definition is None and run.kind not in GRAPHS:
             raise PermanentWorkflowError(f"unknown workflow kind {run.kind!r}")
         self._store.mark_running(run_id)
         deps = WorkflowDeps(
@@ -84,16 +96,22 @@ class WorkflowRunner:
         )
         try:
             saver = SqliteSaver(connection)
-            graph = GRAPHS[run.kind]().compile(checkpointer=saver)
             config = {"configurable": {"thread_id": run.thread_id, "deps": deps}}
-            seed = run.input.get("_seed")
-            if seed:
-                graph.update_state(config, seed)
-                state = graph.invoke(None, config)
-            elif self._store.steps(run_id):
-                state = graph.invoke(None, config)
+            if definition is not None:
+                from desktop_assistant.workflows.definitions import compile_definition
+
+                graph = compile_definition(definition, self._services).compile(checkpointer=saver)
+                state = graph.invoke({"input": dict(run.input.get("_input") or {})}, config)
             else:
-                state = graph.invoke(run.input, config)
+                graph = GRAPHS[run.kind]().compile(checkpointer=saver)
+                seed = run.input.get("_seed")
+                if seed:
+                    graph.update_state(config, seed)
+                    state = graph.invoke(None, config)
+                elif self._store.steps(run_id):
+                    state = graph.invoke(None, config)
+                else:
+                    state = graph.invoke(run.input, config)
         except WorkflowPaused:
             self._store.finish(run_id, status="paused")
             return {"paused": True}
@@ -109,6 +127,13 @@ class WorkflowRunner:
             "summary": state.get("summary"),
             "artifact_path": state.get("artifact_path"),
         }
+        if definition is not None:
+            # A user-defined run's result is what its steps produced.
+            result = {
+                "results": state.get("results") or {},
+                "variables": state.get("variables") or {},
+                "log": state.get("log") or [],
+            }
         self._store.finish(
             run_id,
             status="succeeded",

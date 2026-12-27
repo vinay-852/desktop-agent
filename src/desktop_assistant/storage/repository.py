@@ -543,9 +543,10 @@ class NoteRepository(Repository):
         entity_type="note",
         prefix="note",
         model=Note,
-        fields=("project_id", "title", "body"),
+        fields=("project_id", "title", "body", "pinned"),
         required=frozenset(),
-        defaults={"title": "", "body": ""},
+        defaults={"title": "", "body": "", "pinned": 0},
+        bool_fields=frozenset({"pinned"}),
         searchable=True,
     )
 

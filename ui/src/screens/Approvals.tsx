@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../lib/api";
+import { Icon } from "../components/Icon";
 import { ReadStateView } from "../components/states/ReadStateView";
 import { dryRunStore, useDryRun } from "../app/dryrun";
 import type { Approval } from "../lib/types";
@@ -21,7 +22,7 @@ function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function ApprovalsScreen() {
+export function ApprovalsScreen({ onNavigate }: { onNavigate?: (to: "rules") => void } = {}) {
   const dryRun = useDryRun();
   const [open, setOpen] = useState<Approval | null>(null);
 
@@ -61,7 +62,15 @@ export function ApprovalsScreen() {
         state={state}
         errorTitle="Could not load approvals"
         onRetry={() => void approvals.refetch()}
-        empty={{ title: "Nothing waiting", hint: "Actions that need your approval appear here." }}
+        empty={{
+          title: "Nothing waiting",
+          hint: "Actions that need your approval appear here. Review the rules to see what will ask.",
+          action: (
+            <button type="button" className="btn" onClick={() => onNavigate?.("rules")}>
+              <Icon name="sliders-horizontal" size="sm" /> Review rules
+            </button>
+          ),
+        }}
       >
         {(page) => (
           <table className="table">

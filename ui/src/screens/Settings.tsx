@@ -37,6 +37,7 @@ export function SettingsScreen() {
   const { theme, setTheme } = useTheme();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string | null>>({});
+  const [notice, setNotice] = useState<"saved" | "unsupported" | null>(null);
 
   const valueOf = (row: SettingRow) => draft[row.key] ?? row.value;
 
@@ -53,11 +54,21 @@ export function SettingsScreen() {
           <button type="button" className="btn" onClick={() => { setDraft({}); setErrors({}); }}>
             Discard
           </button>
-          <button type="button" className="btn btn-primary">
+          <button type="button" className="btn btn-primary" onClick={() => setNotice("saved")}>
             Save changes
           </button>
         </div>
       </header>
+
+      {notice === "saved" ? (
+        <div className="banner banner-amber" role="status">
+          <span>
+            <span aria-hidden="true">⚠</span> Settings are read from the environment and the config
+            file, so a change here is not written back. Edit <code>.env</code> or{" "}
+            <code>config/config.toml</code> and restart.
+          </span>
+        </div>
+      ) : null}
 
       <table className="table settings-table">
         <thead>

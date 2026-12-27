@@ -51,60 +51,45 @@ async function openEntry(page: import("@playwright/test").Page, extra: Record<st
   await page.getByRole("button", { name: "Assistants", exact: true }).click();
 }
 
-test("a request shows which assistants took it and why", async ({ page }) => {
-  await openEntry(page, {
-    "/api/v1/assistants/calendar/messages": {
-      reply: "I moved the meeting.",
-      conversation_id: "c1",
-      model: "gpt-4o-mini",
-      usage: { tokens_in: 300, tokens_out: 88, cost_usd: 0.004 },
-    },
-  });
-  await page.getByLabel("Ask anything").fill("Move my calendar meeting to Thursday");
-  await page.locator(".ask-row").getByRole("button", { name: "Send" }).click();
-
-  await expect(page.getByText("Sent to 1 assistant")).toBeVisible();
-  await expect(page.locator(".routing-card")).toContainText("calendar");
-  await expect(page.locator(".routing-card")).toContainText("mentions events or scheduling");
-  await expect(page.getByText("I moved the meeting.")).toBeVisible();
-  await expect(page.getByText(/tokens/)).toBeVisible();
-});
-
-test("a wrong choice can be corrected", async ({ page }) => {
-  await openEntry(page, {
-    "/api/v1/assistants/calendar/messages": {
-      reply: "ok", conversation_id: null, model: "m", usage: { tokens_in: 1, tokens_out: 1, cost_usd: 0 },
-    },
-  });
-  await page.getByLabel("Ask anything").fill("Move my calendar meeting");
-  await page.locator(".ask-row").getByRole("button", { name: "Send" }).click();
-  await expect(page.locator(".routing-card")).toBeVisible();
-
-  await page.getByRole("button", { name: "Send to a different assistant" }).click();
-  await expect(page.locator(".routing-card")).toHaveCount(0);
-});
-
-test("a request nothing can handle says so with two ways forward", async ({ page }) => {
+test("the assistants tab lists built-in assistants and the tools to create one", async ({ page }) => {
   await openEntry(page);
-  await page.route("**/api/v1/assistants/chat/messages", (r) =>
-    r.fulfill({ status: 500, json: { error: { code: "no_tool", message: "no tool for that" } } }),
+  await page.route("**/api/v1/assistants/custom", (r) => r.fulfill({ status: 200, json: { items: [], count: 0 } }));
+  await page.route("**/api/v1/assistants/tools", (r) =>
+    r.fulfill({ status: 200, json: { items: [{ action: "create_note", what_it_does: "Make a note" }], count: 1 } }),
   );
-  await page.getByLabel("Ask anything").fill("book me a taxi");
-  await page.locator(".ask-row").getByRole("button", { name: "Send" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Assistants", exact: true }).click();
 
-  await expect(page.getByText("No assistant fits this request")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Create an assistant" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add a tool" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New assistant" })).toBeVisible();
+  await expect(page.locator(".assistant-row").first()).toBeVisible();
+  await expect(page.locator(".mcp-row")).toHaveCount(3);
 });
 
-test("each assistant shows its description and an on/off switch", async ({ page }) => {
+test("creating an assistant asks for a name, instructions and tools", async ({ page }) => {
   await openEntry(page);
-  const rows = page.locator(".assistant-row");
-  await expect(rows).toHaveCount(7);
-  const calendar = rows.filter({ hasText: "calendar" });
-  await expect(calendar).toContainText("Events and scheduling");
-  const toggle = page.getByRole("switch", { name: "calendar enabled" });
-  await expect(toggle).toBeChecked();
-  await toggle.click();
-  await expect(toggle).not.toBeChecked();
+  await page.route("**/api/v1/assistants/custom", (r) =>
+    r.fulfill({ status: 200, json: { items: [], count: 0 } }),
+  );
+  await page.route("**/api/v1/assistants/tools", (r) =>
+    r.fulfill({ status: 200, json: { items: [{ action: "create_note", what_it_does: "Make a note" }], count: 1 } }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await page.getByRole("button", { name: "New assistant" }).click();
+
+  await expect(page.getByLabel("Name")).toBeVisible();
+  await expect(page.getByLabel("Instructions")).toBeVisible();
+  await expect(page.getByLabel("Instructions")).toHaveJSProperty("tagName", "TEXTAREA");
+  // The three access levels are offered, and read-only is the default.
+  await expect(page.getByRole("radio", { name: /Read only/ })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /create_note/ })).toBeVisible();
+});
+
+test("an assistant without a name cannot be created", async ({ page }) => {
+  await openEntry(page);
+  await page.route("**/api/v1/assistants/custom", (r) => r.fulfill({ status: 200, json: { items: [], count: 0 } }));
+  await page.reload();
+  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await page.getByRole("button", { name: "New assistant" }).click();
+  await expect(page.getByRole("button", { name: "Create assistant" })).toBeDisabled();
 });

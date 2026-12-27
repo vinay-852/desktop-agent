@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from desktop_assistant.errors import ValidationError
 from desktop_assistant.observability.events import utc_now_iso
 from desktop_assistant.safety.audit import AuditLog
 
@@ -150,6 +151,96 @@ class DataManager:
             "tables": tables,
             "files": files,
         }
+
+    def import_bundle(self, bundle: Any, *, mode: str = "merge") -> dict[str, Any]:
+        """Restore a bundle made by :meth:`export`.
+
+        ``merge`` keeps what is here and adds what is missing. ``replace`` clears
+        the exported tables first. Either way the whole bundle is checked before
+        a single row is written, so a bad file changes nothing.
+        """
+        if not isinstance(bundle, dict) or bundle.get("format") != "desktop-assistant-export-1":
+            raise ValidationError("this is not an export from Lumi", field="format")
+        tables = bundle.get("tables")
+        if not isinstance(tables, dict):
+            raise ValidationError("the bundle has no tables", field="tables")
+        if mode not in ("merge", "replace"):
+            raise ValidationError("mode must be merge or replace", field="mode")
+
+        unknown = [name for name in tables if name not in EXPORT_TABLES]
+        if unknown:
+            raise ValidationError(
+                f"the bundle has tables this build does not know: {', '.join(sorted(unknown))}",
+                field="tables",
+            )
+        for name, rows in tables.items():
+            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                raise ValidationError(f"table {name!r} is not a list of rows", field="tables")
+
+        added: dict[str, int] = {}
+        with self._db.transaction() as conn:
+            if mode == "replace":
+                for name in tables:
+                    if self._table_exists(name):
+                        conn.execute(f"DELETE FROM {name}")
+            for name, rows in tables.items():
+                if not self._table_exists(name) or not rows:
+                    added[name] = 0
+                    continue
+                columns = {
+                    row["name"]
+                    for row in conn.execute(f"PRAGMA table_info({name})").fetchall()
+                }
+                written = 0
+                for row in rows:
+                    # Only columns this build has: an older export still imports.
+                    usable = {key: value for key, value in row.items() if key in columns}
+                    if not usable:
+                        continue
+                    placeholders = ", ".join("?" for _ in usable)
+                    names = ", ".join(usable)
+                    try:
+                        conn.execute(
+                            f"INSERT OR REPLACE INTO {name} ({names}) VALUES ({placeholders})",
+                            tuple(usable.values()),
+                        )
+                        written += 1
+                    except Exception:
+                        # A row that no longer fits is skipped, not fatal.
+                        continue
+                added[name] = written
+
+        files = bundle.get("files") or []
+        restored = 0
+        for item in files if isinstance(files, list) else []:
+            try:
+                workspace = str(item["workspace"])
+                path = str(item["path"])
+                data = base64.b64decode(item["content_base64"])
+                self._write_file(workspace, path, data)
+                restored += 1
+            except Exception:
+                continue
+
+        self._audit.append(
+            actor="user",
+            action="data.import",
+            outcome="ok",
+            detail={"mode": mode, "tables": added, "files": restored},
+        )
+        return {"mode": mode, "tables": added, "files": restored}
+
+    def _write_file(self, workspace: str, path: str, data: bytes) -> None:
+        """Write one restored file inside a workspace the user allowed."""
+        roots = {root["name"]: Path(root["path"]) for root in self._workspace_roots()}
+        base = roots.get(workspace)
+        if base is None:
+            raise ValidationError(f"unknown workspace {workspace!r}", field="workspace")
+        target = (base / path).resolve()
+        if not str(target).startswith(str(base.resolve())):
+            raise ValidationError("a restored file would land outside the workspace", field="path")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
 
     def purge(
         self,

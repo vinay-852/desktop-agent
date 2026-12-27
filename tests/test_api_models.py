@@ -221,6 +221,11 @@ def test_assistant_tool_call_uses_the_calendar_service(runtime: Runtime) -> None
         )
     )
     assert reply["tools_used"] == ["create_event"]
+    # A write asks first; approving it is what creates the event.
+    pending = as_json(api_call(app, "GET", "/api/v1/approvals"))
+    assert pending["count"] >= 1
+    approval_id = pending["items"][0]["id"]
+    api_call(app, "POST", f"/api/v1/approvals/{approval_id}/approve")
     events = as_json(
         api_call(app, "GET", "/api/v1/calendar?start=2026-12-18T00:00:00Z&end=2026-12-19T00:00:00Z")
     )

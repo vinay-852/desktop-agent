@@ -12,6 +12,7 @@ from desktop_assistant.api.app import Application, Request, Response, Router, St
 from desktop_assistant.api.docs import EXPLORER_HTML
 from desktop_assistant.api.errors import ApiError
 from desktop_assistant.api.openapi import openapi_document
+from desktop_assistant.jobs.models import JOB_STATUSES
 from desktop_assistant.api.schemas import (
     call_json,
     change_json,
@@ -47,7 +48,7 @@ from desktop_assistant.storage.migrations import LATEST_VERSION
 
 TASK_CREATE_FIELDS = frozenset({"title", "details", "priority", "due_at", "project_id"})
 TASK_UPDATE_FIELDS = TASK_CREATE_FIELDS | {"status", "completed_at", "version"}
-NOTE_CREATE_FIELDS = frozenset({"title", "body", "project_id"})
+NOTE_CREATE_FIELDS = frozenset({"title", "body", "project_id", "pinned"})
 NOTE_UPDATE_FIELDS = NOTE_CREATE_FIELDS | {"version", "base_version"}
 EVENT_CREATE_FIELDS = frozenset(
     {"title", "starts_at", "ends_at", "location", "details", "project_id", "recurrence"}
@@ -135,6 +136,11 @@ def build_router(services: Services, settings: Settings) -> Router:
     router.add("GET", "/api/v1/conversations/{conversation_id}", _get_conversation)
     router.add("GET", "/api/v1/conversations/{conversation_id}/messages", _conversation_messages)
     router.add("GET", "/api/v1/assistants", _list_assistants)
+    router.add("GET", "/api/v1/assistants/tools", _list_tools)
+    router.add("GET", "/api/v1/assistants/custom", _list_custom_assistants)
+    router.add("POST", "/api/v1/assistants/custom", _create_custom_assistant)
+    router.add("PATCH", "/api/v1/assistants/custom/{name}", _update_custom_assistant)
+    router.add("DELETE", "/api/v1/assistants/custom/{name}", _delete_custom_assistant)
     router.add("POST", "/api/v1/assistants/{assistant}/messages", _assistant_message)
 
     router.add("POST", "/api/v1/index/scan", _index_scan)
@@ -157,6 +163,15 @@ def build_router(services: Services, settings: Settings) -> Router:
     router.add("GET", "/api/v1/eval/runs", _eval_runs)
 
     router.add("POST", "/api/v1/workflows/{kind}/runs", _start_workflow)
+    router.add("GET", "/api/v1/workflows/definitions", _list_definitions)
+    router.add("POST", "/api/v1/workflows/definitions", _create_definition)
+    router.add("GET", "/api/v1/workflows/definitions/{definition_id}", _get_definition)
+    router.add("PUT", "/api/v1/workflows/definitions/{definition_id}", _save_definition)
+    router.add("DELETE", "/api/v1/workflows/definitions/{definition_id}", _delete_definition)
+    router.add("GET", "/api/v1/workflows/definitions/{definition_id}/versions/{version}", _get_version)
+    router.add("POST", "/api/v1/workflows/definitions/{definition_id}/restore", _restore_definition)
+    router.add("POST", "/api/v1/workflows/definitions/{definition_id}/check", _check_definition)
+    router.add("POST", "/api/v1/workflows/definitions/{definition_id}/runs", _start_definition_run)
     router.add("GET", "/api/v1/workflows/runs", _list_workflow_runs)
     router.add("GET", "/api/v1/workflows/runs/{run_id}", _get_workflow_run)
     router.add("POST", "/api/v1/workflows/runs/{run_id}/resume", _resume_workflow)
@@ -185,6 +200,7 @@ def build_router(services: Services, settings: Settings) -> Router:
     router.add("POST", "/api/v1/alerts/{alert_id}/ack", _ack_alert)
     router.add("GET", "/api/v1/data/summary", _data_summary)
     router.add("GET", "/api/v1/data/export", _data_export)
+    router.add("POST", "/api/v1/data/import", _data_import)
     router.add("POST", "/api/v1/data/delete", _data_delete)
     return router
 
@@ -293,6 +309,8 @@ def _list_notes(request: Request, params: dict[str, str], app: Application) -> R
     items = app.services.notes.list(
         limit=int_query(request, "limit", 50, 1, 200),
         offset=int_query(request, "offset", 0, 0, 1_000_000),
+        pinned=request.query_one("pinned") == "true",
+        trashed=request.query_one("trashed") == "true",
     )
     return Response.json(collection(items, note_json))
 
@@ -304,6 +322,7 @@ def _create_note(request: Request, params: dict[str, str], app: Application) -> 
         title=body.get("title", ""),
         body=body.get("body", ""),
         project_id=body.get("project_id"),
+        pinned=body.get("pinned", False),
     )
     return _created(note_json(note), f"/api/v1/notes/{note.id}", note.version)
 
@@ -498,8 +517,16 @@ def _last_event_id(request: Request) -> int | None:
 
 def _list_jobs(request: Request, params: dict[str, str], app: Application) -> Response:
     runtime = _runtime(app)
+    status = request.query_one("status")
+    if status and status not in JOB_STATUSES:
+        raise ApiError(
+            400,
+            "invalid_request",
+            f"unknown job status {status!r}; use {', '.join(JOB_STATUSES)}",
+            details={"field": "status"},
+        )
     jobs = runtime.queue.list(
-        status=request.query_one("status"),
+        status=status,
         kind=request.query_one("kind"),
         limit=int_query(request, "limit", 50, 1, 200),
     )
@@ -965,9 +992,78 @@ def _conversation_messages(request: Request, params: dict[str, str], app: Applic
     return Response.json(collection(messages, message_json))
 
 
+def _custom_json(row: Any) -> dict[str, Any]:
+    return {
+        "name": row.name,
+        "description": row.description,
+        "instructions": row.instructions,
+        "tools": row.tools,
+        "access": row.access,
+        "enabled": row.enabled,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+def _known_tools() -> set[str]:
+    from desktop_assistant.assistants import tools as tool_registry
+
+    return set(tool_registry.TOOLS)
+
+
+def _list_tools(request: Request, params: dict[str, str], app: Application) -> Response:
+    from desktop_assistant.assistants import tools as tool_registry
+
+    items = tool_registry.catalogue(sorted(tool_registry.TOOLS))
+    return Response.json({"items": items, "count": len(items)})
+
+
+def _list_custom_assistants(request: Request, params: dict[str, str], app: Application) -> Response:
+    rows = _runtime(app).custom_assistants.list()
+    return Response.json({"items": [_custom_json(row) for row in rows], "count": len(rows)})
+
+
+def _create_custom_assistant(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    row = runtime.custom_assistants.create(json_body(request), _known_tools())
+    runtime.refresh_custom_assistants()
+    return _created(_custom_json(row), f"/api/v1/assistants/custom/{row.name}", 1)
+
+
+def _update_custom_assistant(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    row = runtime.custom_assistants.update(params["name"], json_body(request), _known_tools())
+    runtime.refresh_custom_assistants()
+    return Response.json(_custom_json(row))
+
+
+def _delete_custom_assistant(request: Request, params: dict[str, str], app: Application) -> Response:
+    runtime = _runtime(app)
+    runtime.custom_assistants.delete(params["name"])
+    runtime.assistants.pop(params["name"], None)
+    return Response(status_code=204)
+
+
 def _list_assistants(request: Request, params: dict[str, str], app: Application) -> Response:
-    _runtime(app)
-    return Response.json({"items": assistant_catalogue()})
+    runtime = _runtime(app)
+    built_in = {item["name"] for item in assistant_catalogue()}
+    items = list(assistant_catalogue())
+    # Custom assistants are appended with what they are, so the screen can show
+    # which are yours and which are built in.
+    for row in runtime.custom_assistants.list():
+        if row.name in built_in:
+            continue
+        items.append(
+            {
+                "name": row.name,
+                "description": row.description or "A custom assistant.",
+                "custom": True,
+                "tools": row.tools,
+                "access": row.access,
+                "enabled": row.enabled,
+            }
+        )
+    return Response.json({"items": items, "count": len(items)})
 
 
 def _assistant_message(request: Request, params: dict[str, str], app: Application) -> Response:
@@ -1021,14 +1117,30 @@ def _workspace_arg(runtime: Any, body: dict[str, Any]) -> str:
 def _index_scan(request: Request, params: dict[str, str], app: Application) -> Response:
     runtime = _runtime(app)
     body = json_body(request)
-    reject_unknown(body, {"workspace", "path"})
+    reject_unknown(body, {"workspace", "path", "paths"})
     workspace = _workspace_arg(runtime, body)
-    job = runtime.queue.enqueue(
-        "index.folder",
-        {"workspace": workspace, "path": str(body.get("path", ""))},
-        priority=5,
+    # `paths` lets the picker index several folders at once; `path` stays for the
+    # single-folder form that already existed.
+    requested = body.get("paths")
+    if requested is not None:
+        if not isinstance(requested, list) or not all(isinstance(item, str) for item in requested):
+            raise ApiError(400, "invalid_request", "paths must be a list of folders", details={"field": "paths"})
+        paths = [item for item in requested if item.strip()] or [""]
+    else:
+        paths = [str(body.get("path", ""))]
+    jobs = [
+        runtime.queue.enqueue(
+            "index.folder",
+            {"workspace": workspace, "path": path},
+            priority=5,
+        )
+        for path in paths
+    ]
+    return Response.json(
+        {"job_id": jobs[0].id, "job_ids": [job.id for job in jobs], "count": len(jobs),
+         "status_url": f"/api/v1/jobs/{jobs[0].id}"},
+        202,
     )
-    return Response.json({"job_id": job.id, "status_url": f"/api/v1/jobs/{job.id}"}, 202)
 
 
 def _index_rebuild(request: Request, params: dict[str, str], app: Application) -> Response:
@@ -1207,12 +1319,109 @@ REQUIRED_WORKFLOW_INPUT = {
 }
 
 
+def _definition_store(app: Application) -> Any:
+    from desktop_assistant.workflows.definitions import DefinitionStore
+
+    return DefinitionStore(app.services.storage.db)
+
+
+def _definition_json(definition: dict[str, Any]) -> dict[str, Any]:
+    out = {
+        "id": definition["id"],
+        "name": definition["name"],
+        "current_version": definition["current_version"],
+        "created_at": definition["created_at"],
+        "updated_at": definition["updated_at"],
+    }
+    if "versions" in definition:
+        out["versions"] = definition["versions"]
+    if "definition" in definition:
+        out["definition"] = json.loads(definition["definition"])
+    return out
+
+
+def _list_definitions(request: Request, params: dict[str, str], app: Application) -> Response:
+    items = _definition_store(app).list()
+    return Response.json({"items": items, "count": len(items)})
+
+
+def _create_definition(request: Request, params: dict[str, str], app: Application) -> Response:
+    body = json_body(request)
+    note = str(body.get("note", ""))
+    created = _definition_store(app).create(body.get("definition", body), note=note)
+    return _created(_definition_json(created), f"/api/v1/workflows/definitions/{created['id']}", 1)
+
+
+def _get_definition(request: Request, params: dict[str, str], app: Application) -> Response:
+    store = _definition_store(app)
+    definition = store.get(params["definition_id"])
+    current = store.version(definition["id"], definition["current_version"])
+    definition["definition"] = current["definition"]
+    return Response.json(_definition_json(definition))
+
+
+def _save_definition(request: Request, params: dict[str, str], app: Application) -> Response:
+    body = json_body(request)
+    store = _definition_store(app)
+    saved = store.save_version(
+        params["definition_id"], body.get("definition", body), note=str(body.get("note", ""))
+    )
+    return Response.json(_definition_json(saved))
+
+
+def _delete_definition(request: Request, params: dict[str, str], app: Application) -> Response:
+    _definition_store(app).delete(params["definition_id"])
+    return Response(status_code=204)
+
+
+def _get_version(request: Request, params: dict[str, str], app: Application) -> Response:
+    version = _definition_store(app).version(params["definition_id"], int(params["version"]))
+    return Response.json(_definition_json(version))
+
+
+def _restore_definition(request: Request, params: dict[str, str], app: Application) -> Response:
+    body = json_body(request)
+    restored = _definition_store(app).restore(params["definition_id"], int(body.get("version", 1)))
+    return Response.json(_definition_json(restored))
+
+
+def _check_definition(request: Request, params: dict[str, str], app: Application) -> Response:
+    from desktop_assistant.workflows.definitions import validate
+
+    body = json_body(request)
+    problems = validate(body.get("definition", body))
+    return Response.json({"ok": not problems, "problems": problems})
+
+
+def _start_definition_run(request: Request, params: dict[str, str], app: Application) -> Response:
+    """Queue a run of a saved workflow, from its current version."""
+    runtime = _runtime(app)
+    store = _definition_store(app)
+    definition = store.get(params["definition_id"])
+    current = store.version(definition["id"], definition["current_version"])
+    from desktop_assistant.workflows.definitions import check_input
+
+    body = json_body(request)
+    parsed = json.loads(current["definition"])
+    supplied = body.get("input", body) or {}
+    if not isinstance(supplied, dict):
+        raise ApiError(400, "invalid_request", "input must be an object", details={"field": "input"})
+    checked = check_input(parsed, supplied)
+    run = runtime.workflows.submit_definition(definition["id"], parsed, checked)
+    return Response.json(
+        {"run_id": run.id, "events_url": f"/api/v1/workflows/runs/{run.id}/events"}, 202
+    )
+
+
 def _workflow_json(run: Any) -> dict[str, Any]:
+    # A user-defined run keeps its definition under a private key; the run's own
+    # input is what the caller supplied, and that is what the screen shows.
+    payload = run.input.get("_input") if isinstance(run.input, dict) and "_input" in run.input else run.input
     return {
         "id": run.id,
         "kind": run.kind,
         "status": run.status,
-        "input": run.input,
+        "input": payload,
         "result": run.result,
         "error": run.error,
         "partial": run.partial,
@@ -1529,6 +1738,17 @@ def _data_export(request: Request, params: dict[str, str], app: Application) -> 
     runtime = _runtime(app)
     include_files = request.query_one("files") in ("true", "1")
     return Response.json(runtime.data.export(include_files=include_files))
+
+
+def _data_import(request: Request, params: dict[str, str], app: Application) -> Response:
+    """Restore a bundle made by /data/export. Nothing is written until it checks."""
+    runtime = _runtime(app)
+    body = json_body(request)
+    reject_unknown(body, {"bundle", "mode"})
+    bundle = body.get("bundle")
+    if bundle is None:
+        raise ApiError(400, "invalid_request", "bundle is required", details={"field": "bundle"})
+    return Response.json(runtime.data.import_bundle(bundle, mode=str(body.get("mode") or "merge")))
 
 
 def _data_delete(request: Request, params: dict[str, str], app: Application) -> Response:

@@ -38,9 +38,14 @@ test("markdown renders formatting, and hostile content cannot execute", async ({
   await page.route("**/api/v1/health", (r) =>
     r.fulfill({ status: 200, json: { status: "ok", app_version: "0", api_version: "v1" } }),
   );
-  await page.route("**/api/v1/streams", (r) =>
-    r.fulfill({ status: 202, json: { job_id: "job_1", events_url: "/sse-fixture/done" } }),
+  await page.route("**/api/v1/assistants/chat/messages", (r) =>
+    r.fulfill({
+      status: 200,
+      json: { reply: hostile, model: "m", tools_used: [], usage: { tokens_in: 1, tokens_out: 1, cost_usd: 0 } },
+    }),
   );
+  await page.route("**/api/v1/models", (r) => r.fulfill({ status: 200, json: { items: [], default: null } }));
+  await page.route("**/api/v1/conversations", (r) => r.fulfill({ status: 200, json: { items: [] } }));
 
   // A reply that looks harmless and carries an image with an event handler, a
   // script tag, and a javascript: link. Built with JSON.stringify so the SSE
@@ -57,17 +62,6 @@ test("markdown renders formatting, and hostile content cannot execute", async ({
     "[ok](https://example.com)",
     "",
   ].join("\n");
-  const frame = `id: 1\nevent: chunk\ndata: ${JSON.stringify({ index: 0, text: hostile })}\n\n`;
-  const done = 'event: job.done\ndata: {"status":"done"}\n\n';
-
-  await page.route("**/sse-fixture/done*", (r) =>
-    r.fulfill({
-      status: 200,
-      headers: { "Content-Type": "text/event-stream" },
-      body: frame + done,
-    }),
-  );
-
   await page.goto("/");
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByLabel("Message Lumi").fill("hi");

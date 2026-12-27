@@ -122,6 +122,30 @@ def test_note_body_keeps_whitespace(app: Application) -> None:
     assert note["body"] == "a\nb\n"
 
 
+def test_notes_can_be_pinned_and_trashed(app: Application) -> None:
+    first = as_json(api_call(app, "POST", "/api/v1/notes", body={"title": "Plain"}))
+    second = as_json(api_call(app, "POST", "/api/v1/notes", body={"title": "Pinned"}))
+    assert second["pinned"] is False
+
+    pinned = as_json(
+        api_call(app, "PATCH", f"/api/v1/notes/{second['id']}", body={"pinned": True})
+    )
+    assert pinned["pinned"] is True
+
+    only_pinned = as_json(api_call(app, "GET", "/api/v1/notes?pinned=true"))
+    assert [item["title"] for item in only_pinned["items"]] == ["Pinned"]
+    assert only_pinned["count"] == 1
+
+    api_call(app, "DELETE", f"/api/v1/notes/{first['id']}")
+    live = as_json(api_call(app, "GET", "/api/v1/notes"))
+    assert [item["title"] for item in live["items"]] == ["Pinned"]
+    trashed = as_json(api_call(app, "GET", "/api/v1/notes?trashed=true"))
+    assert [item["title"] for item in trashed["items"]] == ["Plain"]
+
+    api_call(app, "POST", f"/api/v1/notes/{first['id']}/restore")
+    assert as_json(api_call(app, "GET", "/api/v1/notes?trashed=true"))["items"] == []
+
+
 def test_note_merge_and_conflict(app: Application) -> None:
     note = as_json(api_call(app, "POST", "/api/v1/notes", body={"body": "one\ntwo\n"}))
     api_call(
@@ -262,7 +286,15 @@ def test_hooks_deliver_task_completion(api_settings, data_dir, mock_server: Mock
         while time.monotonic() < deadline and not mock_server.requests:
             time.sleep(0.02)
         assert mock_server.requests
-        listed = as_json(api_call(app, "GET", "/api/v1/hooks"))
+        # The mock server sees the request before the delivery record is written,
+        # so wait for the record instead of assuming it is already there.
+        completed: list[dict] = []
+        wait_until = time.monotonic() + 3
+        while True:
+            listed = as_json(api_call(app, "GET", "/api/v1/hooks"))
+            completed = [item for item in listed["deliveries"] if item["event"] == "task.completed"]
+            if (completed and completed[-1]["delivered"] is True) or time.monotonic() > wait_until:
+                break
+            time.sleep(0.02)
         assert listed["urls"] == [mock_server.url]
-        completed = [item for item in listed["deliveries"] if item["event"] == "task.completed"]
         assert completed and completed[-1]["delivered"] is True

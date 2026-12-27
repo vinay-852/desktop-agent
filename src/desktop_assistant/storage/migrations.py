@@ -757,6 +757,62 @@ MIGRATIONS: tuple[Migration, ...] = (
             "DROP TABLE approvals",
         ),
     ),
+    Migration(
+        version=9,
+        name="pinned notes",
+        up=("ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",),
+        down=("ALTER TABLE notes DROP COLUMN pinned",),
+    ),
+    Migration(
+        version=10,
+        name="workflow definitions and versions",
+        up=(
+            """
+            CREATE TABLE workflow_definitions (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                current_version INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE workflow_versions (
+                definition_id TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                definition TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (definition_id, version)
+            )
+            """,
+            "CREATE INDEX idx_workflow_versions_definition ON workflow_versions(definition_id, version)",
+        ),
+        down=(
+            "DROP INDEX idx_workflow_versions_definition",
+            "DROP TABLE workflow_versions",
+            "DROP TABLE workflow_definitions",
+        ),
+    ),
+    Migration(
+        version=11,
+        name="custom assistants",
+        up=(
+            """
+            CREATE TABLE assistants (
+                name TEXT PRIMARY KEY,
+                description TEXT NOT NULL DEFAULT '',
+                instructions TEXT NOT NULL DEFAULT '',
+                tools TEXT NOT NULL DEFAULT '[]',
+                access TEXT NOT NULL DEFAULT 'read',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+        ),
+        down=("DROP TABLE assistants",),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

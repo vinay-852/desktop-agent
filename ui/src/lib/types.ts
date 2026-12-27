@@ -25,6 +25,7 @@ export type Note = {
   updated_at: string;
   deleted_at: string | null;
   version: number;
+  pinned: boolean;
 };
 
 // Every list endpoint answers with this envelope.
@@ -86,11 +87,11 @@ export type Job = {
 };
 
 export type QueueState = {
-  running: number;
-  waiting: number;
-  failed: number;
-  finished: number;
+  counts: { queued: number; running: number; succeeded: number; failed: number; dead: number; cancelled: number };
+  oldest_ready: string | null;
+  total: number;
   paused: boolean;
+  paused_kinds: string[];
   workers: number;
 };
 
@@ -222,7 +223,8 @@ export type WorkflowStep = {
   run_id: string;
   seq: number;
   node: string;
-  state: string;
+  /** What the step produced: a label, a short detail, and its type. */
+  state: { label?: string; detail?: string; type?: string } | string;
   status: string;
   error: string | null;
   created_at: string;

@@ -19,7 +19,7 @@ function job(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const QUEUE = { running: 1, waiting: 2, failed: 1, finished: 3, paused: false, workers: 2 };
+const QUEUE = { counts: { queued: 2, running: 1, succeeded: 3, failed: 1, dead: 0, cancelled: 0 }, oldest_ready: null, total: 7, paused: false, paused_kinds: [], workers: 2 };
 
 async function openJobs(page: import("@playwright/test").Page, jobs: unknown[], queue = QUEUE) {
   await signIn(page);

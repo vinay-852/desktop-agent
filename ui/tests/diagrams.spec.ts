@@ -73,16 +73,31 @@ test("every node can reach the end", () => {
 test("the canvas draws every node and every edge", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);
-  await page.route("**/api/v1/workflows/runs**", (r) =>
-    r.fulfill({ status: 200, json: { items: [], count: 0 } }),
+  const definition = {
+    name: "D",
+    nodes: [
+      { id: "trigger", type: "trigger", kind: "manual", label: "Trigger", position: { x: 60, y: 120 } },
+      { id: "a", type: "assistant", prompt: "x", label: "A", position: { x: 220, y: 120 } },
+      { id: "end", type: "end", label: "End", position: { x: 380, y: 120 } },
+    ],
+    edges: [
+      { source: "trigger", target: "a", branch: "normal" },
+      { source: "a", target: "end", branch: "normal" },
+    ],
+  };
+  await page.route("**/api/v1/workflows/definitions", (r) =>
+    r.fulfill({ status: 200, json: { items: [{ id: "wf_1", name: "D", current_version: 1, updated_at: "2026-03-01T09:00:00Z" }], count: 1 } }),
   );
+  await page.route("**/api/v1/workflows/definitions/wf_1", (r) =>
+    r.fulfill({ status: 200, json: { id: "wf_1", name: "D", current_version: 1, updated_at: "2026-03-01T09:00:00Z", definition, versions: [] } }),
+  );
+  await page.route("**/api/v1/workflows/runs?**", (r) => r.fulfill({ status: 200, json: { items: [], count: 0 } }));
   await page.goto("/");
   await page.getByRole("button", { name: "Workflows", exact: true }).click();
+  await page.locator(".react-flow__node").first().waitFor();
 
-  const graph = graphFor("meeting")!;
-  await expect(page.locator(".react-flow__node")).toHaveCount(graph.nodes.length);
-  await expect(page.locator(".react-flow__edge")).toHaveCount(graph.edges.length);
-  // And the same graph is readable as a table.
-  await expect(page.locator(".links-table tbody tr")).toHaveCount(graph.edges.length);
-  await expect(page.locator(".step-buttons button")).toHaveCount(graph.nodes.length);
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(2);
+  await expect(page.locator(".links-table tbody tr")).toHaveCount(2);
+  await expect(page.locator(".step-buttons button")).toHaveCount(3);
 });

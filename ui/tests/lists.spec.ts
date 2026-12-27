@@ -18,13 +18,16 @@ test("empty: no rows and no filter gives the empty state, not no-results", async
   await route(page, "/api/v1/tasks", { kind: "json", body: { items: [], count: 0 } });
   await openTasks(page);
   await expect(page.getByText("No tasks yet")).toBeVisible();
-  await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New task" }).first()).toBeVisible();
   await expect(page.getByText(/No matches for/)).toHaveCount(0);
 });
 
 test("noResults: an empty filtered list says so and offers to clear", async ({ page }) => {
   await signIn(page);
   await route(page, "/api/v1/notes", { kind: "json", body: { items: [], count: 0 } });
+  await page.route("**/api/v1/search*", (r) =>
+    r.fulfill({ status: 200, json: { items: [], count: 0 } }),
+  );
   await openNotes(page);
   await page.getByLabel("Search notes").fill("cutover");
   await expect(page.getByText(/No matches for/)).toBeVisible();
@@ -57,7 +60,7 @@ test("offline: cached rows stay visible behind the banner", async ({ page }) => 
 
   // Changing the view refetches. The backend is now down, so the banner appears
   // while the last good rows stay on screen.
-  await page.getByLabel("Status").selectOption("done");
+  await page.getByRole("button", { name: "Done" }).click();
 
   await expect(page.getByText("Backend not reachable.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry now" })).toBeVisible();

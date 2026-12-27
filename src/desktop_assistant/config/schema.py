@@ -48,7 +48,17 @@ class Settings:
     llm_retry_base_s: float = 1.0
     llm_timeout_s: float = 60.0
     llm_fallback_on: list[str] = field(
-        default_factory=lambda: ["timeout", "rate_limit", "server_error", "auth", "connection"]
+        default_factory=lambda: [
+            "timeout",
+            "rate_limit",
+            "server_error",
+            "auth",
+            "connection",
+            # A model that answers with a native tool call rather than the JSON
+            # contract is retryable: the next attempt states the contract more
+            # firmly. Without this, one provider quirk failed the whole request.
+            "tool_use_failed",
+        ]
     )
     llm_max_steps: int = 4
     embedding_model: str = ""
@@ -63,7 +73,19 @@ class Settings:
     brand_name: str = ""
     presentation_template: str = "minimal"
     safety_enabled: bool = True
-    require_approval: list[str] = field(default_factory=list)
+    # Actions that need the user's approval. The default covers the writes that
+    # change the user's own data, so an assistant never edits silently.
+    require_approval: list[str] = field(
+        default_factory=lambda: [
+            "create_event",
+            "move_event",
+            "cancel_event",
+            "create_task",
+            "complete_task",
+            "create_note",
+            "append_note",
+        ]
+    )
     assistant_limits: dict[str, dict[str, object]] = field(default_factory=dict)
     spend_alert_usd: float = 5.0
     file_access_alert_threshold: int = 200

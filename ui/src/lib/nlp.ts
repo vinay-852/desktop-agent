@@ -2,79 +2,113 @@
 // before anything is saved. attachments/TRANSCRIPT.md "Event Editor · Repeats
 // & Date Phrases".
 //
-// Recurrence words are mapped here because a date parser returns the first
-// matching date, not a rule: "every wednesday 3pm" must become weekly + WE,
-// not next Wednesday.
+// Two libraries do the work. chrono-node turns words into a date and time;
+// rrule turns "every wednesday" into a repeat rule. Neither does both: a date
+// parser returns the first matching date, so "every wednesday 3pm" would silently
+// become one Wednesday without the rule.
+import * as chrono from "chrono-node";
+import * as rruleModule from "rrule";
+
+// rrule ships CommonJS plus an ES build. Vite picks the ES build and exposes named
+// exports; Node (which runs the tests) loads CommonJS and exposes them under
+// `default`. Reading either keeps one import working in both.
+const RRule: typeof rruleModule.RRule =
+  rruleModule.RRule ?? (rruleModule as unknown as { default: typeof rruleModule }).default.RRule;
 
 export type ParsedWhen = {
   start: Date;
   freq: "daily" | "weekly" | "monthly" | null;
+  interval: number;
   byweekday: string[] | null;
   hour: number;
   minute: number;
   echo: string;
 };
 
-const WEEKDAYS: Record<string, string> = {
-  monday: "MO", tuesday: "TU", wednesday: "WE", thursday: "TH",
-  friday: "FR", saturday: "SA", sunday: "SU",
-  mon: "MO", tue: "TU", wed: "WE", thu: "TH", fri: "FR", sat: "SA", sun: "SU",
+const CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
+const NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const FREQ: Record<number, ParsedWhen["freq"]> = {
+  [RRule.DAILY]: "daily",
+  [RRule.WEEKLY]: "weekly",
+  [RRule.MONTHLY]: "monthly",
 };
 
-const DAY_INDEX: Record<string, number> = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 0 };
+const REPEAT_WORDS = /\b(every|each|daily|weekly|monthly|weekdays?)\b/i;
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function describe(freq: NonNullable<ParsedWhen["freq"]>, interval: number, days: string[] | null): string {
+  if (freq === "weekly" && days && days.length > 0) {
+    const names = days.map((code) => NAMES[CODES.indexOf(code as (typeof CODES)[number])]);
+    return interval === 1 ? `every ${names.join(" and ")}` : `every ${interval} weeks on ${names.join(" and ")}`;
+  }
+  const unit = { daily: "day", weekly: "week", monthly: "month" }[freq];
+  return interval === 1 ? `every ${unit}` : `every ${interval} ${unit}s`;
+}
 
 export function parseWhen(phrase: string, now = new Date()): ParsedWhen | null {
-  const text = phrase.trim().toLowerCase();
+  const text = phrase.trim();
   if (!text) return null;
 
-  // A bare number is not a time: "sometime soonish" must not parse.
-  const timeMatch = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b/);
-  let hour = 9;
-  let minute = 0;
-  if (timeMatch) {
-    hour = Number(timeMatch[1] ?? timeMatch[4]);
-    minute = Number(timeMatch[2] ?? timeMatch[5] ?? 0);
-    const suffix = timeMatch[3];
-    if (suffix === "pm" && hour < 12) hour += 12;
-    if (suffix === "am" && hour === 12) hour = 0;
+  // forwardDate keeps "3pm" and "wednesday" in the future, which is what someone
+  // scheduling an event means.
+  const found = chrono.parse(text, now, { forwardDate: true });
+  const hit = found[0];
+  if (!hit) return null;
+
+  const start = hit.start.date();
+  const hasTime = hit.start.isCertain("hour");
+
+  let freq: ParsedWhen["freq"] = null;
+  let interval = 1;
+  let byweekday: string[] | null = null;
+
+  if (REPEAT_WORDS.test(text)) {
+    // Hand rrule only the words that describe the repeat. The clock time is
+    // removed, but the weekday stays: "every wednesday", not just "every".
+    const withoutTime = text
+      .replace(/\b(at\s+)?\d{1,2}(:\d{2})?\s*(am|pm)\b|\b(at\s+)?\d{1,2}:\d{2}\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const attempts = [withoutTime];
+    for (const attempt of attempts) {
+      if (!attempt) continue;
+      try {
+        const options = RRule.parseText(attempt.toLowerCase());
+        const mapped = options && options.freq !== undefined ? FREQ[options.freq] : null;
+        if (mapped) {
+          freq = mapped;
+          interval = options?.interval ?? 1;
+          const days = options?.byweekday;
+          if (Array.isArray(days) && days.length > 0) {
+            byweekday = days.map((day) =>
+              typeof day === "string"
+                ? day
+                : typeof day === "number"
+                  ? CODES[day]!
+                  : CODES[day.weekday]!,
+            );
+          }
+          break;
+        }
+      } catch {
+        // Not a rule rrule understands; try the next form.
+      }
+    }
   }
 
-  const weekdayToken = Object.keys(WEEKDAYS).find((name) => text.includes(name));
-  const dateWord = /\b(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|every|daily|weekly|monthly)\b/.test(text);
-  if (!timeMatch && !dateWord) return null;
-  const freq = /\bevery\s+day\b|\bdaily\b/.test(text)
-    ? "daily"
-    : /\bevery\s+(mon|tue|wed|thu|fri|sat|sun)/.test(text) || /\bweekly\b/.test(text)
-      ? "weekly"
-      : /\bmonthly\b|\bevery\s+month\b/.test(text)
-        ? "monthly"
-        : null;
+  // A repeat on named days starts on one of them, not on the day the phrase
+  // happened to resolve to.
+  const hour = hasTime ? start.getHours() : 9;
+  const minute = hasTime ? start.getMinutes() : 0;
+  if (!hasTime) start.setHours(hour, minute, 0, 0);
 
-  const start = new Date(now);
-  start.setSeconds(0, 0);
-  start.setHours(hour, minute, 0, 0);
+  const clock = `${pad(hour)}:${pad(minute)}`;
+  const echo = freq
+    ? `${describe(freq, interval, byweekday)} at ${clock}`
+    : `${start.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })} at ${clock}`;
 
-  const byweekday = freq === "weekly" && weekdayToken ? [WEEKDAYS[weekdayToken]!] : null;
-
-  if (byweekday) {
-    const target = DAY_INDEX[byweekday[0]!]!;
-    const delta = (target - start.getDay() + 7) % 7;
-    start.setDate(start.getDate() + delta);
-  } else if (/\btomorrow\b/.test(text)) {
-    start.setDate(start.getDate() + 1);
-  }
-
-  const dayName = start.toLocaleDateString("en-GB", { weekday: "long" });
-  const dateText = start.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-  const timeText = start.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-  const echo =
-    freq === "weekly" && byweekday
-      ? `every ${dayName} at ${timeText}, starting ${dateText}`
-      : freq === "daily"
-        ? `every day at ${timeText}, starting ${dateText}`
-        : `${dateText} at ${timeText} (${zone})`;
-
-  return { start, freq, byweekday, hour, minute, echo };
+  return { start, freq, interval, byweekday, hour, minute, echo };
 }

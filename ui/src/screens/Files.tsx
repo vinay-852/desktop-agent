@@ -7,6 +7,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../lib/api";
 import { ReadStateView } from "../components/states/ReadStateView";
+import { Icon } from "../components/Icon";
+import { FilePreview } from "../components/FilePreview";
 import type { FileEntry, Workspace } from "../lib/types";
 
 function formatSize(bytes: number): string {
@@ -28,6 +30,8 @@ export function FilesScreen() {
   const [workspace, setWorkspace] = useState<string>("");
   const [path, setPath] = useState("");
   const [blocked, setBlocked] = useState<string | null>(null);
+  const [addFolder, setAddFolder] = useState(false);
+  const [preview, setPreview] = useState<{ path: string; name: string } | null>(null);
 
   const workspaces = useQuery({
     queryKey: ["workspaces"],
@@ -72,9 +76,28 @@ export function FilesScreen() {
         </div>
       </header>
 
-      <div className="files-body">
+      {addFolder ? (
+        <div className="banner banner-teal" role="status">
+          <Icon name="info" size="md" />
+          <span>
+            Folders are configured by your backend: add the path to <code>DA_WORKSPACES</code> in{" "}
+            <code>.env</code> and restart. A folder added here would not be reachable by the index or
+            the assistants.
+          </span>
+          <button type="button" className="btn btn-ghost" onClick={() => setAddFolder(false)}>
+            Close
+          </button>
+        </div>
+      ) : null}
+
+      <div className={preview ? "files-body with-preview" : "files-body"}>
         <aside className="folders">
-          <h3>Folders Lumi may use</h3>
+          <div className="folders-head">
+            <h3>Folders Lumi may use</h3>
+            <button type="button" className="btn" onClick={() => setAddFolder(true)}>
+              <Icon name="plus" size="sm" /> Add folder
+            </button>
+          </div>
           <ul className="workspace-list">
             {(workspaces.data?.items ?? []).map((item) => (
               <li key={item.name}>
@@ -86,12 +109,14 @@ export function FilesScreen() {
                     setWorkspace(item.name);
                     setPath("");
                     setBlocked(null);
+                    setPreview(null);
                   }}
                 >
-                  <span aria-hidden="true">📁</span>
+                  <Icon name="folder" size="sm" />
                   <span>
                     <strong>{item.name}</strong>
                     <span className="muted">{item.path}</span>
+                    <span className="muted folder-mode">Read and write</span>
                   </span>
                 </button>
               </li>
@@ -143,21 +168,22 @@ export function FilesScreen() {
                   {data.items.map((entry) => (
                     <tr key={entry.name}>
                       <td>
-                        {entry.type === "dir" ? (
-                          <button
-                            type="button"
-                            className="link"
-                            onClick={() => setPath(path ? `${path}/${entry.name}` : entry.name)}
-                          >
-                            <span aria-hidden="true">📁</span>{" "}
-                            {entry.name}
-                          </button>
-                        ) : (
-                          <span>
-                            <span aria-hidden="true">📄</span>{" "}
-                            {entry.name}
-                          </span>
-                        )}
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => {
+                            const next = path ? `${path}/${entry.name}` : entry.name;
+                            if (entry.type === "dir") {
+                              setPath(next);
+                              setPreview(null);
+                            } else {
+                              setPreview({ path: next, name: entry.name });
+                            }
+                          }}
+                        >
+                          <Icon name={entry.type === "dir" ? "folder" : "file-text"} size="sm" />{" "}
+                          {entry.name}
+                        </button>
                       </td>
                       <td className="muted">{entry.type === "dir" ? "—" : formatSize(entry.size)}</td>
                       <td className="muted">{formatDate(entry.modified)}</td>
@@ -170,13 +196,26 @@ export function FilesScreen() {
 
           {blocked ? (
             <div className="banner banner-amber" role="alert">
+              <Icon name="folder-lock" size="md" />
               <span>
                 <strong>That folder is outside the folders you allowed.</strong> Opening {blocked} was
-                blocked.
+                blocked. Add it if you want Lumi to use it.
               </span>
+              <button type="button" className="btn" onClick={() => setAddFolder(true)}>
+                Add this folder
+              </button>
             </div>
           ) : null}
         </div>
+
+        {preview ? (
+          <FilePreview
+            workspace={active}
+            path={preview.path}
+            name={preview.name}
+            onClose={() => setPreview(null)}
+          />
+        ) : null}
       </div>
     </section>
   );

@@ -71,10 +71,10 @@ export function PrivacyScreen() {
           </p>
           <div className="redaction">
             <div>
-              <p className="redaction-label">You wrote</p>
+              <p className="redaction-label">Example you write</p>
               <p>
-                Ask Ahmed Khan to send the contract to <strong>ahmed@hello.example</strong> and call{" "}
-                <strong>+91 98765 43210</strong>.
+                Ask <strong>Person 1</strong> to send the contract to <strong>Email 1</strong> and
+                call <strong>Phone 1</strong>.
               </p>
             </div>
             <div>
@@ -85,6 +85,10 @@ export function PrivacyScreen() {
               </p>
             </div>
           </div>
+          <p className="hint">
+            This is an illustration of the mechanism, not your own data. The real substitutions
+            happen inside the backend before a model call.
+          </p>
         </section>
 
         <section className="card">

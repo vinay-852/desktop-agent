@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../lib/api";
+import { Icon } from "../components/Icon";
 import { ReadStateView } from "../components/states/ReadStateView";
 import type { RunCompare, WorkflowRun, WorkflowStep } from "../lib/types";
 
@@ -21,7 +22,36 @@ const STATUS_WORD: Record<string, string> = {
   skipped: "Skipped",
 };
 
-export function RunsScreen() {
+/** What the run was asked. An empty input is said plainly, not shown as "{}". */
+function formatInput(input: unknown): string {
+  if (!input || (typeof input === "object" && Object.keys(input as object).length === 0)) {
+    return "No input. This workflow starts from its trigger.";
+  }
+  try {
+    return JSON.stringify(input, null, 2);
+  } catch {
+    return String(input);
+  }
+}
+
+/** What the run produced, with each step's own result when it has one. */
+function formatOutput(result: unknown): string {
+  if (!result) return "No output recorded.";
+  const value = result as { results?: Record<string, { status?: string; detail?: string }> };
+  if (value.results) {
+    const lines = Object.entries(value.results).map(([step, entry]) =>
+      `${step}: ${entry.detail ?? entry.status ?? ""}`.trim(),
+    );
+    return lines.length > 0 ? lines.join("\n") : "The run produced no step results.";
+  }
+  try {
+    return JSON.stringify(result, null, 2);
+  } catch {
+    return String(result);
+  }
+}
+
+export function RunsScreen({ onNavigate }: { onNavigate?: (to: "workflows") => void } = {}) {
   const [selected, setSelected] = useState<string | null>(null);
 
   const runs = useQuery({
@@ -52,7 +82,19 @@ export function RunsScreen() {
           state={state}
           errorTitle="Could not load runs"
           onRetry={() => void runs.refetch()}
-          empty={{ title: "No runs yet", hint: "Workflow runs appear here." }}
+          empty={{
+            title: "No runs yet",
+            hint: "Start a workflow from Ask, and its run appears here.",
+            action: (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onNavigate?.("workflows")}
+              >
+                <Icon name="workflow" size="sm" /> Go to workflows
+              </button>
+            ),
+          }}
         >
           {(page) => (
             <table className="table">
@@ -134,19 +176,36 @@ function RunDetail({ runId, onClose }: { runId: string; onClose: () => void }) {
       </p>
       {run.error ? <p className="field-error">{run.error}</p> : null}
 
+      <section className="run-io">
+        <div>
+          <h4>Input</h4>
+          <pre className="run-io-body">{formatInput(run.input)}</pre>
+        </div>
+        <div>
+          <h4>Output</h4>
+          <pre className="run-io-body">{formatOutput(run.result)}</pre>
+        </div>
+      </section>
+
+      <h4 className="run-steps-title">Steps</h4>
       <ol className="steps">
-        {steps.map((step) => (
-          <li key={step.id} className={`step step-${step.status}`}>
-            <span className="step-icon" aria-hidden="true">
-              {step.status === "error" || step.status === "failed" ? "✗" : "✓"}
-            </span>
-            <span className="step-name">{step.node}</span>
-            <span className="badge badge-p3">
-              <span aria-hidden="true">●</span> {STATUS_WORD[step.status] ?? step.status}
-            </span>
-            {step.error ? <span className="field-error">{step.error}</span> : null}
-          </li>
-        ))}
+        {steps.map((step) => {
+          const state = typeof step.state === "string" ? null : step.state;
+          return (
+            <li key={step.id} className={`step step-${step.status}`}>
+              <span className="step-icon" aria-hidden="true">
+                {step.status === "error" || step.status === "failed" ? "✗" : "✓"}
+              </span>
+              <span className="step-name">{state?.label ?? step.node}</span>
+              <span className="badge badge-p3">
+                <span aria-hidden="true">●</span> {STATUS_WORD[step.status] ?? step.status}
+              </span>
+              {/* What the step actually produced, so a run can be read, not guessed. */}
+              {state?.detail ? <p className="step-detail">{state.detail}</p> : null}
+              {step.error ? <p className="field-error">{step.error}</p> : null}
+            </li>
+          );
+        })}
       </ol>
 
       <p className="hint">

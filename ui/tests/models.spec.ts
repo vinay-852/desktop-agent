@@ -12,9 +12,11 @@ const MODELS = {
   ],
 };
 
-async function openModels(page: import("@playwright/test").Page) {
+async function openModels(page: import("@playwright/test").Page, overrides: Record<string, unknown> = {}) {
   await signIn(page);
-  await page.route("**/api/v1/models*", (r) => r.fulfill({ status: 200, json: MODELS }));
+  await page.route("**/api/v1/models*", (r) =>
+    r.fulfill({ status: 200, json: { ...MODELS, ...overrides } }),
+  );
   await page.getByRole("button", { name: "Models", exact: true }).click();
 }
 
@@ -26,20 +28,14 @@ test("the models table shows prices, role and status without colour alone", asyn
   await expect(page.getByText("Default", { exact: false }).first()).toBeVisible();
   await expect(page.getByText("Fallback", { exact: false }).first()).toBeVisible();
   // A disabled model says so in words.
-  await expect(page.getByText("Disabled")).toBeVisible();
+  await expect(page.locator(".badge").filter({ hasText: "Disabled" })).toBeVisible();
 });
 
 test("a disabled model cannot become the default and the reason is shown", async ({ page }) => {
-  await openModels(page);
-  await page.route("**/api/v1/default-model", (r) =>
-    r.fulfill({
-      status: 409,
-      json: { error: { code: "model_disabled", message: "model 'llama-3-8b' is disabled" } },
-    }),
-  );
-  await page.getByRole("button", { name: "Make default" }).first().click();
-  await expect(page.getByRole("alert")).toContainText("Cannot make that model the default");
-  await expect(page.getByRole("alert")).toContainText("is disabled");
+  await openModels(page, { fallbacks: [] });
+  // The disabled row offers no button; it says why it cannot be the default.
+  await expect(page.getByText("Disabled — cannot be default")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Make default" })).toHaveCount(1);
 });
 
 test("the fallback order is listed", async ({ page }) => {
@@ -72,17 +68,20 @@ async function openCost(page: import("@playwright/test").Page) {
 
 test("cost shows totals and per-message prices at four decimals", async ({ page }) => {
   await openCost(page);
-  await expect(page.locator(".stat").nth(0)).toContainText("21");
-  await expect(page.locator(".stat").filter({ hasText: "Cost" })).toContainText("$0.42");
+  // The first card is the month so far, built from the real calls.
+  await expect(page.locator(".stat").nth(0)).toContainText("This month so far");
+  await expect(page.locator(".stat").filter({ hasText: "Forecast month end" })).toBeVisible();
   await expect(page.getByText("$0.006")).toBeVisible();
 });
 
 test("every chart carries a title and a text summary", async ({ page }) => {
   await openCost(page);
-  const figure = page.locator(".chart");
-  await expect(figure).toHaveAttribute("aria-label", "Cost by model");
-  // The summary is present as text, not only as pixels.
-  await expect(figure.locator("figcaption").getByText(/models used, total/)).toBeVisible();
+  // There are two charts now; each carries its own title and summary.
+  const daily = page.getByRole("group", { name: "Daily cost with forecast" });
+  await expect(daily).toBeVisible();
+  await expect(daily.locator("figcaption").getByText(/Projected/)).toBeVisible();
+  const byModel = page.getByRole("group", { name: "Cost by model" });
+  await expect(byModel.locator("figcaption").getByText(/models used, total/)).toBeVisible();
 });
 
 test("failed calls are listed with what was tried and why", async ({ page }) => {

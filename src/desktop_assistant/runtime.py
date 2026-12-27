@@ -126,9 +126,14 @@ class Runtime:
             settings_provider,
         )
         services.workflows = self.workflows
+        from desktop_assistant.assistants.custom import AssistantStore
+
+        self.custom_assistants = AssistantStore(services.storage.db)
+        services.custom_assistants = self.custom_assistants
         self.assistants = build_assistants(
             self.gateway, services, settings_provider, self.knowledge
         )
+        self.refresh_custom_assistants()
         services.bus.subscribe(self._on_change)
 
     @classmethod
@@ -159,6 +164,20 @@ class Runtime:
         self.stop()
         self.hub.close()
         self.services.close()
+
+    def refresh_custom_assistants(self) -> None:
+        """Rebuild the custom assistants from storage, so a save takes effect at once."""
+        from desktop_assistant.assistants.base import custom_assistant
+
+        settings_provider = self.settings_provider
+        services = self.services
+        for row in self.custom_assistants.list():
+            if not row.enabled:
+                self.assistants.pop(row.name, None)
+                continue
+            self.assistants[row.name] = custom_assistant(
+                row, self.gateway, services, settings_provider
+            )
 
     def _on_change(self, name: str, payload: Any) -> None:
         if name.startswith(("task.", "note.", "event.")):

@@ -1,7 +1,7 @@
 // Renders the Connect machine. It owns no state of its own: the machine lives in
 // App so that the token probe and the shell share one truth.
 import type { SnapshotFrom } from "xstate";
-import { tokenStore } from "../../lib/api";
+import { profile, tokenStore } from "../../lib/api";
 import type { ConnectEvent, connectMachine } from "./machine";
 
 type Snapshot = SnapshotFrom<typeof connectMachine>;
@@ -25,11 +25,23 @@ export function ConnectScreen({
           send({ type: failed ? "RETRY" : "SUBMIT" });
         }}
       >
+        <img className="connect-mark" src="/assets/brand/logo-mark.svg" alt="" width={48} height={48} />
         <h1>Connect to Lumi</h1>
         <p className="muted">
           Lumi runs on this computer. Enter where your backend is running and your local access
           token.
         </p>
+
+        <label htmlFor="name">What should Lumi call you?</label>
+        <input
+          id="name"
+          name="name"
+          defaultValue={profile.get()}
+          disabled={busy}
+          autoComplete="given-name"
+          onChange={(event) => profile.set(event.target.value)}
+        />
+        <p className="hint">Used for the greeting and your profile. It stays on this computer.</p>
 
         <label htmlFor="address">Backend address *</label>
         <input

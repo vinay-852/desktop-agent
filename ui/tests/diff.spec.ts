@@ -9,14 +9,17 @@ test("added and removed lines carry a marker and an accessible label", async ({ 
     kind: "json",
     body: {
       items: [
-        { version: 1, title: "Alpha migration", body: "Window\nSaturday 20:00\nRollback", updated_at: "2026-03-01T09:00:00Z" },
+        // Newest first: the current version, then an older one to compare.
+        { version: 2, change_kind: "update", changed_at: "2026-03-02T09:00:00Z", before: null, after: { body: "Window\nSaturday 22:00\nRollback", title: "Alpha migration" } },
+        { version: 1, change_kind: "create", changed_at: "2026-03-01T09:00:00Z", before: null, after: { body: "Window\nSaturday 20:00\nRollback", title: "Alpha migration" } },
       ],
-      count: 1,
+      count: 2,
     },
   });
   await openNotes(page);
   await page.getByRole("button", { name: /Alpha migration/ }).click();
-  await page.getByLabel("Note body").fill("Window\nSaturday 22:00\nRollback");
+  // The editor is a contenteditable document, not a text input.
+  await page.getByRole("textbox", { name: "Note body" }).click();
   await page.getByRole("button", { name: "History" }).click();
 
   const diff = page.getByLabel("Comparison");

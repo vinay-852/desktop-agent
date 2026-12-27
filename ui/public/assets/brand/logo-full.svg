@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="64" viewBox="0 0 200 64" fill="none">
+  <title>Lumi</title>
+  <rect width="64" height="64" rx="17" fill="#88FFFE"/>
+  <g stroke="#28D1CD" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M29 16C30.3 16 31 16.8 31.2 18L32.3 24.2C32.6 25.6 33.4 26.4 34.8 26.7L41 27.8C42.2 28 43 28.7 43 30C43 31.3 42.2 32 41 32.2L34.8 33.3C33.4 33.6 32.6 34.4 32.3 35.8L31.2 42C31 43.2 30.3 44 29 44C27.7 44 27 43.2 26.8 42L25.7 35.8C25.4 34.4 24.6 33.6 23.2 33.3L17 32.2C15.8 32 15 31.3 15 30C15 28.7 15.8 28 17 27.8L23.2 26.7C24.6 26.4 25.4 25.6 25.7 24.2L26.8 18C27 16.8 27.7 16 29 16Z"/>
+    <path d="M43.5 16.5V23M40 19.75H47"/>
+    <circle cx="20" cy="45.5" r="3.2"/>
+  </g>
+
+  <text x="78" y="43" font-family="Montserrat, Poppins, system-ui, sans-serif" font-size="38" font-weight="500" letter-spacing="0.5" fill="#28D1CD">Lumi</text>
+</svg>

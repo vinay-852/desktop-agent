@@ -27,8 +27,8 @@ class ProviderError(Exception):
         super().__init__(message)
 
 
-def classify_status(status: int) -> str:
-    """Map an HTTP status to a failure kind."""
+def classify_status(status: int, body: str = "") -> str:
+    """Map an HTTP status to a failure kind, reading the body for the real cause."""
     if status == 429:
         return "rate_limit"
     if status in (401, 402, 403):
@@ -36,8 +36,42 @@ def classify_status(status: int) -> str:
     if 500 <= status < 600:
         return "server_error"
     if status in (400, 404, 409, 422):
+        # A 400 is not always the caller's fault. When a model answers with a
+        # native tool call and the request did not enable tool calling, the
+        # provider says so; that is retryable, not a permanent bad request.
+        if (
+            "tool_use_failed" in body
+            or "called a tool" in body
+            or "could not be parsed" in body
+        ):
+            return "tool_use_failed"
         return "invalid_request"
     return "server_error"
+
+
+def _recover_native_tool_call(raw: str) -> str | None:
+    """Turn a refused native tool call into the app's JSON decision, or None."""
+    try:
+        failed = (json.loads(raw).get("error") or {}).get("failed_generation")
+        call = json.loads(failed) if isinstance(failed, str) else None
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(call, dict) or not call.get("name"):
+        return None
+    name = str(call["name"]).split(".")[-1]
+    arguments = call.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return None
+    arguments = arguments or {}
+    # Some models wrap the call: {"name": "assistant", "arguments": {"action":
+    # "create_note", "args": {...}}}. The inner object is the real decision.
+    while isinstance(arguments, dict) and isinstance(arguments.get("action"), str):
+        name = arguments["action"].split(".")[-1]
+        arguments = arguments.get("args") or {}
+    return json.dumps({"action": name, "args": arguments})
 
 
 def _role(message: BaseMessage) -> str:
@@ -106,14 +140,24 @@ class HttpChatModel(BaseChatModel):
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
                 body = json.loads(response.read().decode())
         except urllib.error.HTTPError as exc:
-            detail = ""
+            raw = ""
             try:
-                detail = exc.read().decode()[:300]
+                raw = exc.read().decode()
             except Exception:
-                detail = ""
-            raise ProviderError(
-                classify_status(exc.code), f"HTTP {exc.code}: {detail or exc.reason}"
-            ) from exc
+                raw = ""
+            detail = raw[:300]
+            recovered = _recover_native_tool_call(raw)
+            if exc.code == 400 and recovered is not None:
+                # The model answered with a native function call and the provider
+                # refused it because tool calling was not enabled. The refused call
+                # is in the error body, so it is turned into the JSON decision the
+                # app already understands instead of failing the whole request.
+                body = {"choices": [{"message": {"content": recovered}}], "usage": {}}
+            else:
+                raise ProviderError(
+                    classify_status(exc.code, raw),
+                    f"HTTP {exc.code}: {detail or exc.reason}",
+                ) from exc
         except TimeoutError as exc:
             raise ProviderError("timeout", "the provider did not answer in time") from exc
         except urllib.error.URLError as exc:
@@ -177,14 +221,24 @@ class HttpEmbeddingModel:
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
                 body = json.loads(response.read().decode())
         except urllib.error.HTTPError as exc:
-            detail = ""
+            raw = ""
             try:
-                detail = exc.read().decode()[:300]
+                raw = exc.read().decode()
             except Exception:
-                detail = ""
-            raise ProviderError(
-                classify_status(exc.code), f"HTTP {exc.code}: {detail or exc.reason}"
-            ) from exc
+                raw = ""
+            detail = raw[:300]
+            recovered = _recover_native_tool_call(raw)
+            if exc.code == 400 and recovered is not None:
+                # The model answered with a native function call and the provider
+                # refused it because tool calling was not enabled. The refused call
+                # is in the error body, so it is turned into the JSON decision the
+                # app already understands instead of failing the whole request.
+                body = {"choices": [{"message": {"content": recovered}}], "usage": {}}
+            else:
+                raise ProviderError(
+                    classify_status(exc.code, raw),
+                    f"HTTP {exc.code}: {detail or exc.reason}",
+                ) from exc
         except TimeoutError as exc:
             raise ProviderError("timeout", "the provider did not answer in time") from exc
         except urllib.error.URLError as exc:

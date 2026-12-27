@@ -30,7 +30,7 @@ test("chat welcome has no violations", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);
   await page.goto("/");
-  await expect(page.getByText("Good evening, Meera")).toBeVisible();
+  await expect(page.getByText(/Good (morning|afternoon|evening)/)).toBeVisible();
   await scan(page, "chat-welcome");
 });
 
@@ -132,7 +132,7 @@ test("calendar has no violations", async ({ page }) => {
   );
   await page.goto("/");
   await page.getByRole("button", { name: "Calendar", exact: true }).click();
-  await expect(page.locator(".event").first()).toBeVisible();
+  await expect(page.locator(".fc-chip").first()).toBeVisible();
   await scan(page, "calendar");
 });
 
@@ -174,7 +174,7 @@ test("jobs has no violations", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);
   await page.route("**/api/v1/queue*", (r) =>
-    r.fulfill({ status: 200, json: { running: 1, waiting: 0, failed: 0, finished: 2, paused: false, workers: 2 } }),
+    r.fulfill({ status: 200, json: { counts: { queued: 0, running: 1, succeeded: 2, failed: 0, dead: 0, cancelled: 0 }, oldest_ready: null, total: 3, paused: false, paused_kinds: [], workers: 2 } }),
   );
   await page.route("**/api/v1/jobs**", (r) =>
     r.fulfill({
@@ -289,6 +289,9 @@ test("privacy has no violations", async ({ page }) => {
 test("the workflow canvas has no violations", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);
+  await page.route("**/api/v1/workflows/definitions", (r) =>
+    r.fulfill({ status: 200, json: { items: [], count: 0 } }),
+  );
   await page.route("**/api/v1/workflows/runs?**", (r) => r.fulfill({ status: 200, json: { items: [], count: 0 } }));
   await page.goto("/");
   await page.getByRole("button", { name: "Workflows", exact: true }).click();
@@ -304,7 +307,7 @@ test("the entry point has no violations", async ({ page }) => {
   );
   await page.goto("/");
   await page.getByRole("button", { name: "Assistants", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "One place to ask" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Assistants" })).toBeVisible();
   await scan(page, "entry-point");
 });
 

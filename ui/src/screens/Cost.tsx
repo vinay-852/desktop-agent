@@ -1,17 +1,21 @@
 // Cost · Per Message, Fallbacks & Failures. attachments/TRANSCRIPT.md section 05.
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { DailyCostChart, buildDaily } from "../components/DailyCostChart";
+import { withinBudget } from "./Monitoring";
 import { request } from "../lib/api";
-import { ChartFigure, LineChart, RangeBar } from "../components/ChartFigure";
+import { ChartFigure, RangeBar } from "../components/ChartFigure";
 import { ReadStateView } from "../components/states/ReadStateView";
 import type { CallRecord, CostTotals } from "../lib/types";
 
 // Per-message costs are fractions of a cent: two decimals would show $0.00.
 export function money(value: number, fractionDigits = 4): string {
+  const max = Math.max(2, fractionDigits);
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: 2,
-    maximumFractionDigits: fractionDigits,
+    maximumFractionDigits: max,
   }).format(value);
 }
 
@@ -23,7 +27,7 @@ export function CostScreen({ monitoring }: { monitoring?: React.ReactNode } = {}
   const totals = useQuery({ queryKey: ["costs"], queryFn: () => request<CostTotals>("/costs") });
   const calls = useQuery({
     queryKey: ["llm-calls"],
-    queryFn: () => request<{ items: CallRecord[]; count: number }>("/llm/calls?limit=20"),
+    queryFn: () => request<{ items: CallRecord[]; count: number }>("/llm/calls?limit=100"),
   });
 
   const data = calls.data;
@@ -36,7 +40,10 @@ export function CostScreen({ monitoring }: { monitoring?: React.ReactNode } = {}
       : ({ status: "ready", data } as const as { status: "ready"; data: { items: CallRecord[]; count: number } });
 
   const failed = calls.data?.items.filter((call) => call.status === "failed") ?? [];
-  const perDay = (totals.data?.by_model ?? []).map((row) => row.cost_usd);
+  // The chart is built from the real calls, so a quiet day shows as zero spend
+  // rather than disappearing from the line.
+  const daily = buildDaily(calls.data?.items ?? []);
+  const [budget, setBudget] = useState(25);
 
   return (
     <section className="cost">
@@ -45,33 +52,75 @@ export function CostScreen({ monitoring }: { monitoring?: React.ReactNode } = {}
           <h2>Usage &amp; cost</h2>
           <p className="muted">Everything the models cost, down to a single message.</p>
         </div>
+        <div className="page-actions">
+          <button type="button" className="btn" onClick={() => void calls.refetch()}>
+            Refresh
+          </button>
+        </div>
       </header>
       {monitoring}
 
       <div className="stat-row">
         <div className="stat">
-          <span className="muted">Calls</span>
-          <strong>{totals.data?.calls ?? 0}</strong>
+          <span className="muted">This month so far</span>
+          <strong>{money(daily.spent, 2)}</strong>
+          <span className="muted">{daily.daysOfData} day{daily.daysOfData === 1 ? "" : "s"} of data</span>
         </div>
         <div className="stat">
-          <span className="muted">Cost</span>
-          <strong>{money(totals.data?.cost_usd ?? 0, 4)}</strong>
+          <span className="muted">Forecast month end</span>
+          <strong>{money(daily.projected, 2)}</strong>
+          <span className="muted">
+            range {money(daily.low, 0)}–{money(daily.high, 0)}
+          </span>
         </div>
         <div className="stat">
-          <span className="muted">Tokens in</span>
-          <strong>{tokens(totals.data?.tokens_in ?? 0)}</strong>
+          <span className="muted">Budget</span>
+          <strong>{money(budget, 0)}</strong>
+          <span className="muted">set by you</span>
         </div>
         <div className="stat">
-          <span className="muted">Failed tries</span>
-          <strong>{totals.data?.failed ?? 0}</strong>
+          <span className="muted">{daily.projected > budget ? "Likely over" : "Room left"}</span>
+          <strong>{money(Math.abs(daily.projected - budget), 2)}</strong>
+          <span className="muted">{daily.projected > budget ? "against the forecast" : "under the forecast"}</span>
         </div>
       </div>
+
+      <ChartFigure
+        title="Daily cost with forecast"
+        summary={`Spent ${money(daily.spent, 2)} over ${daily.daysOfData} day${daily.daysOfData === 1 ? "" : "s"}. Projected ${money(
+          daily.projected,
+          2,
+        )}, likely between ${money(daily.low, 2)} and ${money(daily.high, 2)}. The dashed part is a projection, not actual spend.`}
+      >
+        <DailyCostChart points={daily.points} budget={budget} />
+      </ChartFigure>
+
+      <section className="card">
+        <h3>What if my budget were…</h3>
+        <label htmlFor="cost-budget" className="visually-hidden">Budget</label>
+        <input
+          id="cost-budget"
+          type="range"
+          min={1}
+          max={100}
+          step={1}
+          value={budget}
+          onChange={(event) => setBudget(Number(event.target.value))}
+        />
+        <p>
+          <strong>{money(budget, 0)}</strong> — you would stay within budget in{" "}
+          <strong>{withinBudget(budget, daily.low, daily.high)} of 10</strong> likely outcomes.
+        </p>
+        <p className="hint">
+          The forecast is a range, not a promise. It uses your last {daily.daysOfData} days and gets
+          better with more data.
+        </p>
+      </section>
 
       <ChartFigure
         title="Cost by model"
         summary={`${totals.data?.by_model.length ?? 0} models used, total ${money(totals.data?.cost_usd ?? 0, 4)}.`}
       >
-        <LineChart points={perDay.length ? perDay : [0]} label="Cost by model" />
         <div className="range-list">
           {(totals.data?.by_model ?? []).map((row) => (
             <RangeBar

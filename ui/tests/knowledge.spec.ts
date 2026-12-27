@@ -16,6 +16,12 @@ const STATUS = {
 
 async function openKnowledge(page: import("@playwright/test").Page, extra: Record<string, unknown> = {}) {
   await signIn(page);
+  await page.route("**/api/v1/workspaces", (r) =>
+    r.fulfill({ status: 200, json: { items: [{ name: "workspace", path: "/tmp/workspace" }] } }),
+  );
+  await page.route("**/api/v1/files?**", (r) =>
+    r.fulfill({ status: 200, json: { items: [{ name: "Reports", type: "dir" }] } }),
+  );
   await page.route("**/api/v1/index*", (r) => r.fulfill({ status: 200, json: STATUS }));
   await page.route("**/api/v1/contradictions*", (r) =>
     r.fulfill({ status: 200, json: { items: [], count: 0 } }),
@@ -42,7 +48,10 @@ test("an unreadable document states its reason", async ({ page }) => {
 
 test("indexing reports the job and says nothing is indexed twice", async ({ page }) => {
   await openKnowledge(page, { "/api/v1/index/scan": { job_id: "job_9" } });
-  await page.getByRole("button", { name: "Index folder" }).click();
+  // A workspace has to be picked before indexing can start.
+  await page.locator(".multiselect-trigger").first().click();
+  await page.locator(".multiselect-option").first().click();
+  await page.getByRole("button", { name: "Add to index" }).click();
   await expect(page.getByText(/Indexing started \(job job_9\)/)).toBeVisible();
   await expect(page.getByText(/nothing is indexed twice/)).toBeVisible();
 });

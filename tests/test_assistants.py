@@ -111,6 +111,11 @@ def test_calendar_assistant_creates_an_event(runtime: Runtime) -> None:
     )
     result = assistant.reply("move my meeting to Friday")
     assert result.tools_used == ["create_event"]
+    # A write asks first: nothing exists until the approval is given.
+    assert runtime.services.calendar.list() == []
+    pending = runtime.approvals.list(status="pending")
+    assert [item.action for item in pending] == ["create_event"]
+    runtime.approvals.approve(pending[0].id)
     events = runtime.services.calendar.list()
     assert [event.title for event in events] == ["Move meeting"]
 
@@ -126,6 +131,11 @@ def test_task_assistant_creates_and_completes(runtime: Runtime) -> None:
     )
     result = assistant.reply("add a task to write the report")
     assert result.tools_used == ["create_task"]
+    # The task waits for approval before it is created.
+    assert runtime.services.tasks.list() == []
+    pending = runtime.approvals.list(status="pending")
+    assert [item.action for item in pending] == ["create_task"]
+    runtime.approvals.approve(pending[0].id)
     tasks = runtime.services.tasks.list()
     assert [task.title for task in tasks] == ["Write the report"]
 
@@ -138,6 +148,10 @@ def test_task_assistant_creates_and_completes(runtime: Runtime) -> None:
         ],
     )
     assistant.reply("mark it done")
+    # Completing a task asks too, so approve the second request.
+    second = runtime.approvals.list(status="pending")
+    assert [item.action for item in second] == ["complete_task"]
+    runtime.approvals.approve(second[0].id)
     assert runtime.services.tasks.get(tasks[0].id).status == "done"
 
 

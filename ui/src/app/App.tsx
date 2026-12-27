@@ -1,9 +1,10 @@
 // The app root: Connect until a token works, then the shell with destinations.
 import { useCallback, useEffect, useState } from "react";
 import { useMachine } from "@xstate/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { Shell, type Banner, type Destination } from "./Shell";
+import { CommandPalette } from "../components/CommandPalette";
 import { ConnectScreen } from "../flows/connect/ConnectScreen";
 import { ChatWelcome } from "../screens/ChatWelcome";
 
@@ -32,7 +33,8 @@ import { NotesScreen } from "../screens/Notes";
 import { Suspense, lazy } from "react";
 
 
-import { api, tokenStore } from "../lib/api";
+import { api, profile, request, tokenStore } from "../lib/api";
+import type { QueueState } from "../lib/types";
 import { connectMachine } from "../flows/connect/machine";
 import { dryRunStore, useDryRun } from "./dryrun";
 import type { ReadState } from "../lib/state";
@@ -49,8 +51,8 @@ const TITLES: Partial<Record<Destination, string>> = {
   calendar: "Calendar",
   files: "Files",
   jobs: "Jobs",
-  workflows: "Ask",
-  documents: "Uploads",
+  workflows: "Workflows",
+  documents: "Knowledge",
   models: "Models",
   usage: "Usage & cost",
 };
@@ -74,7 +76,26 @@ const DRY_RUN_BANNER = {
 function AppInner() {
   const [session, send] = useMachine(connectMachine);
   const dryRun = useDryRun();
+  const counts = useQuery({
+    queryKey: ["nav-counts"],
+    queryFn: async () => {
+      const [approvals, queue] = await Promise.all([
+        request<{ count: number }>("/approvals"),
+        request<QueueState>("/queue"),
+      ]);
+      // Waiting and failed work is what the badge counts.
+      return { approvals: approvals.count, jobs: queue.counts.queued + queue.counts.failed + queue.counts.dead };
+    },
+    refetchInterval: 30_000,
+  });
+
+  const costs = useQuery({
+    queryKey: ["costs"],
+    queryFn: () => request<{ cost_usd: number }>("/costs"),
+    refetchInterval: 30_000,
+  });
   const [destination, setDestination] = useState<Destination>("chat");
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [banners, setBanners] = useState<Banner[]>([]);
   const [welcome, setWelcome] = useState<ReadState<never[]>>({ status: "loading" });
 
@@ -84,8 +105,10 @@ function AppInner() {
   // Connect form is the entry point, which is the "first run" path.
   const hasToken = tokenStore.get() !== null;
   useEffect(() => {
+    // Only the first mount probes; after Disconnect there is no token to use.
     if (hasToken) send({ type: "SUBMIT" });
-  }, [hasToken, send]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The welcome is an empty state, not a chat: it resolves once the shell is up.
   useEffect(() => {
@@ -107,6 +130,16 @@ function AppInner() {
       onNavigate={setDestination}
       title={TITLES[destination] ?? destination[0]!.toUpperCase() + destination.slice(1)}
       connected={connected}
+      costToday={costs.data?.cost_usd}
+      counts={{ approvals: counts.data?.approvals, jobs: counts.data?.jobs }}
+      onOpenSearch={() => setPaletteOpen(true)}
+      profileName={profile.get()}
+      onDisconnect={() => {
+        // Forget the token and go back to Connect. The session ends here.
+        tokenStore.clear();
+        queryClient.clear();
+        send({ type: "DISCONNECT" });
+      }}
       banners={dryRun ? [DRY_RUN_BANNER] : []}
     >
       <Suspense fallback={<div className="placeholder"><p className="state-hint">Loading…</p></div>}>
@@ -117,10 +150,10 @@ function AppInner() {
       {destination === "files" ? <FilesScreen /> : null}
       {destination === "documents" ? <KnowledgeScreen /> : null}
       {destination === "jobs" ? <JobsScreen uploads={<UploadsScreen />} /> : null}
-      {destination === "runs" ? <RunsScreen /> : null}
+      {destination === "runs" ? <RunsScreen onNavigate={setDestination} /> : null}
       {destination === "workflows" ? <WorkflowsScreen /> : null}
       {destination === "assistants" ? <EntryPointScreen /> : null}
-      {destination === "approvals" ? <ApprovalsScreen /> : null}
+      {destination === "approvals" ? <ApprovalsScreen onNavigate={setDestination} /> : null}
       {destination === "audit" ? <AuditScreen /> : null}
       {destination === "memory" ? <MemoryScreen /> : null}
       {destination === "rules" ? <PrivacyScreen /> : null}
@@ -128,6 +161,12 @@ function AppInner() {
       {destination === "models" ? <ModelsScreen /> : null}
       {destination === "settings" ? <SettingsScreen /> : null}
       </Suspense>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={(next) => setDestination(next as Destination)}
+      />
     </Shell>
   );
 }

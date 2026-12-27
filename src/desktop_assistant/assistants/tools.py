@@ -109,6 +109,56 @@ def _forget(services: Services, args: dict[str, Any]) -> dict[str, Any]:
     return {"memory_id": memory.id, "status": "forgotten"}
 
 
+def _create_note(services: Services, args: dict[str, Any]) -> dict[str, Any]:
+    note = services.notes.create(title=args["title"], body=args.get("body", ""))
+    return {"note_id": note.id, "title": note.title, "version": note.version}
+
+
+def _append_note(services: Services, args: dict[str, Any]) -> dict[str, Any]:
+    note = services.notes.require(args["note_id"])
+    addition = args["text"].strip()
+    body = f"{note.body}\n{addition}".strip() if note.body else addition
+    updated = services.notes.update(note.id, expected_version=note.version, body=body)
+    return {"note_id": updated.id, "version": updated.version}
+
+
+def _write_file(services: Services, args: dict[str, Any]) -> dict[str, Any]:
+    # The file service refuses anything outside a workspace the user allowed, so
+    # a model cannot write somewhere the user did not grant.
+    metadata = services.files.write(
+        str(args["workspace"]), str(args["path"]), str(args.get("content", "")).encode()
+    )
+    return {"workspace": str(args["workspace"]), "path": metadata["path"], "size": metadata["size"]}
+
+
+def _read_file(services: Services, args: dict[str, Any]) -> dict[str, Any]:
+    data = services.files.read(str(args["workspace"]), str(args["path"]))
+    # A model does not need a whole binary file; text is what it can use.
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"workspace": str(args["workspace"]), "path": str(args["path"]), "binary": True}
+    return {"workspace": str(args["workspace"]), "path": str(args["path"]), "content": text[:20000]}
+
+
+def _list_files(services: Services, args: dict[str, Any]) -> dict[str, Any]:
+    items = services.files.list(str(args["workspace"]), str(args.get("path", "")))
+    return {
+        "items": [
+            {"name": item["name"], "type": item["type"], "size": item["size"]} for item in items
+        ]
+    }
+
+
+def _find_notes(services: Services, args: dict[str, Any]) -> dict[str, Any]:
+    matches = services.search(args["query"], kinds=["note"], limit=5)
+    return {
+        "items": [
+            {"note_id": hit.id, "title": hit.title, "snippet": hit.snippet} for hit in matches
+        ]
+    }
+
+
 def _recall(services: Services, args: dict[str, Any]) -> dict[str, Any]:
     memories = services.memories.recall(args.get("query"), limit=10)
     return {"items": [{"memory_id": item.id, "content": item.content} for item in memories]}
@@ -179,6 +229,49 @@ TOOLS: dict[str, Tool] = {
         ("content",),
         _remember,
     ),
+    "create_note": Tool(
+        "create_note",
+        "Create a note with a title and an optional body of plain text.",
+        {"title": "note title", "body": "the note text, plain markdown"},
+        ("title",),
+        _create_note,
+    ),
+    "append_note": Tool(
+        "append_note",
+        "Append a paragraph to an existing note, keeping what is already there.",
+        {"note_id": "the note id", "text": "the text to append"},
+        ("note_id", "text"),
+        _append_note,
+    ),
+    "write_file": Tool(
+        "write_file",
+        "Write a text file inside a folder the user allowed. It refuses any path "
+        "outside those folders.",
+        {"workspace": "workspace name", "path": "file path inside it", "content": "the text"},
+        ("workspace", "path", "content"),
+        _write_file,
+    ),
+    "read_file": Tool(
+        "read_file",
+        "Read a text file inside a folder the user allowed.",
+        {"workspace": "workspace name", "path": "file path inside it"},
+        ("workspace", "path"),
+        _read_file,
+    ),
+    "list_files": Tool(
+        "list_files",
+        "List the files in a folder the user allowed.",
+        {"workspace": "workspace name", "path": "folder, empty for the top"},
+        ("workspace",),
+        _list_files,
+    ),
+    "find_notes": Tool(
+        "find_notes",
+        "Search the user's notes and return the closest matches with a snippet.",
+        {"query": "what to look for"},
+        ("query",),
+        _find_notes,
+    ),
     "recall": Tool(
         "recall",
         "Look up previously remembered facts.",
@@ -193,10 +286,13 @@ def catalogue(names: Iterable[str]) -> list[dict[str, Any]]:
     """Return the JSON description of the tools an assistant may use."""
     return [
         {
-            "name": TOOLS[name].name,
-            "description": TOOLS[name].description,
-            "arguments": TOOLS[name].args,
-            "required": list(TOOLS[name].required),
+            # Deliberately not "name"/"description"/"arguments": that is the shape
+            # of a native function schema, and models answer it with a function
+            # call instead of the JSON object the app parses.
+            "action": TOOLS[name].name,
+            "what_it_does": TOOLS[name].description,
+            "fields": TOOLS[name].args,
+            "required_fields": list(TOOLS[name].required),
         }
         for name in names
         if name in TOOLS

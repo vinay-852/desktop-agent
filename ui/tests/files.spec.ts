@@ -54,8 +54,8 @@ test("a folder shows its children with size and modified time", async ({ page })
 
   await expect(page.getByRole("button", { name: /Reports/ })).toBeVisible();
   await expect(page.getByText("64 KB")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Alpha budget v3.xlsx/ })).toHaveCount(0);
-  await expect(page.getByText("Alpha budget v3.xlsx")).toBeVisible();
+  // A file is a button now: clicking it opens the preview beside the list.
+  await expect(page.getByRole("button", { name: /Alpha budget v3.xlsx/ })).toBeVisible();
 });
 
 test("opening a folder asks for the nested path", async ({ page }) => {

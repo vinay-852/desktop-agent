@@ -6,11 +6,18 @@
 
 import type { ReactNode } from "react";
 import type { ReadState } from "../../lib/state";
+import { Illustration, type IllustrationName } from "../Illustration";
+import { Icon } from "../Icon";
 
 type Props<T> = {
   state: ReadState<T>;
   children: (data: T) => ReactNode;
-  empty: { title: string; hint?: string; action?: ReactNode };
+  empty: {
+    title: string;
+    hint?: string;
+    action?: ReactNode;
+    illustration?: IllustrationName;
+  };
   errorTitle: string;
   onRetry?: () => void;
   skeletonRows?: number;
@@ -32,16 +39,14 @@ function Panel({
   hint,
   action,
 }: {
-  illustration: string;
+  illustration: IllustrationName;
   title: string;
   hint?: string;
   action?: ReactNode;
 }) {
   return (
     <div className="state-panel">
-      <div className="state-illustration" aria-hidden="true">
-        {illustration}
-      </div>
+      <Illustration name={illustration} />
       <p className="state-title">{title}</p>
       {hint ? <p className="state-hint">{hint}</p> : null}
       {action ? <div className="state-action">{action}</div> : null}
@@ -66,13 +71,13 @@ export function ReadStateView<T>({
 
     case "empty":
       return (
-        <Panel illustration="⬜✓" title={empty.title} hint={empty.hint} action={empty.action} />
+        <Panel illustration={empty.illustration ?? "ill-empty-list"} title={empty.title} hint={empty.hint} action={empty.action} />
       );
 
     case "noResults":
       return (
         <Panel
-          illustration="🔍"
+          illustration="ill-empty-search"
           title={`No matches for “${state.query}”`}
           hint="Try fewer words or remove a filter."
           action={
@@ -88,13 +93,13 @@ export function ReadStateView<T>({
     case "error":
       return (
         <Panel
-          illustration="⚠"
+          illustration="ill-error"
           title={errorTitle}
           hint={`The backend said: ${state.error.message}`}
           action={
             onRetry ? (
               <button type="button" className="btn" onClick={onRetry}>
-                Try again
+                <Icon name="refresh-cw" size="sm" /> Try again
               </button>
             ) : null
           }
@@ -112,7 +117,7 @@ export function ReadStateView<T>({
             </span>
             {onRetry ? (
               <button type="button" className="btn btn-ghost" onClick={onRetry}>
-                Retry now
+                <Icon name="refresh-cw" size="sm" /> Retry now
               </button>
             ) : null}
           </div>

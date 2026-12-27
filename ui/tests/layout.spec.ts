@@ -28,7 +28,7 @@ const SCREENS: { rail: string; routes: Record<string, unknown> }[] = [
   { rail: "Calendar", routes: { "/api/v1/calendar": { items: [occurrenceRow()], count: 1, conflicts: [] } } },
   { rail: "Files", routes: { "/api/v1/workspaces": { items: [{ name: "alpha", path: "/tmp/alpha" }] }, "/api/v1/files": { workspace: "alpha", path: "", items: [{ name: "a.txt", type: "file", size: 10, modified: "2026-03-01T09:00:00Z" }] } } },
   { rail: "Documents", routes: { "/api/v1/index": { documents: 1, chunks: 3, by_status: { indexed: 1 }, documents_detail: [{ id: "d1", workspace: "alpha", path: "a.pdf", kind: "pdf", status: "indexed", chunks: 3, error: null, indexed_at: null }] } } },
-  { rail: "Jobs", routes: { "/api/v1/queue": { running: 1, waiting: 0, failed: 0, finished: 0, paused: false, workers: 2 }, "/api/v1/jobs": { count: 1, items: [jobRow()] } } },
+  { rail: "Jobs", routes: { "/api/v1/queue": { counts: { queued: 0, running: 1, succeeded: 0, failed: 0, dead: 0, cancelled: 0 }, oldest_ready: null, total: 1, paused: false, paused_kinds: [], workers: 2 }, "/api/v1/jobs": { count: 1, items: [jobRow()] } } },
   { rail: "Runs", routes: { "/api/v1/workflows/runs": { count: 1, items: [runRow()] } } },
   { rail: "Workflows", routes: { "/api/v1/workflows/runs": { count: 1, items: [runRow()] } } },
   { rail: "Assistants", routes: { "/api/v1/assistants": { items: [{ name: "chat", description: "General conversation." }] } } },
@@ -69,6 +69,9 @@ async function measure(page: Page): Promise<Box[]> {
     const boxes: Box[] = [];
     for (const element of Array.from(document.querySelectorAll(selector))) {
       if (seen.has(element)) continue;
+      // FullCalendar's internal grid legitimately layers the all-day row above
+      // the time columns; its cells are not app UI and are skipped here.
+      if (element.closest(".fc")) continue;
       // Only the outermost of a nested pair is measured, so a badge inside a cell
       // is not compared against its own parent.
       if (Array.from(element.querySelectorAll(selector)).length > 0) continue;

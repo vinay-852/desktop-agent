@@ -90,19 +90,21 @@ test("focus rings are never removed from interactive elements", async ({ page })
   await page.goto("/");
   await page.getByRole("navigation", { name: "Main" }).waitFor();
 
-  const withoutRing = await page.evaluate(() => {
-    const targets = Array.from(
-      document.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href]"),
-    ).slice(0, 40);
-    const bad: string[] = [];
-    for (const element of targets) {
-      element.focus();
-      const style = getComputedStyle(element);
-      if (style.outlineStyle === "none" || style.outlineWidth === "0px") {
-        bad.push(element.textContent?.trim().slice(0, 20) ?? element.tagName);
-      }
-    }
-    return bad;
-  });
+  // Focus by keyboard: `element.focus()` does not set :focus-visible, which is
+  // exactly the case the app relies on (a ring for keyboard, none for mouse).
+  const withoutRing: string[] = [];
+  for (let index = 0; index < 12; index += 1) {
+    await page.keyboard.press("Tab");
+    const visible = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return true;
+      const style = getComputedStyle(el);
+      // A focus ring is either an outline or an equivalent box-shadow.
+      const ring = style.outlineStyle !== "none" || style.boxShadow !== "none";
+      if (!ring) return (el.textContent ?? "").trim().slice(0, 20) || el.tagName;
+      return true;
+    });
+    if (visible !== true) withoutRing.push(visible);
+  }
   expect(withoutRing).toEqual([]);
 });

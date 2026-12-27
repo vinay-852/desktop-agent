@@ -36,16 +36,16 @@ async function openCalendar(page: import("@playwright/test").Page, body: unknown
 
 test("an event chip shows its own zone beside the display zone", async ({ page }) => {
   await openCalendar(page, { items: [occurrence()], count: 1, conflicts: [] });
-  const chip = page.locator(".event").first();
-  await expect(chip).toContainText("Hello Foods weekly");
+  const chip = page.locator(".fc-chip").first();
+  await expect(chip.locator(".fc-chip-title")).toContainText("Hello Foods weekly");
   // Both zones: the display zone and the event's own.
-  await expect(chip.locator(".event-time")).toContainText("·");
-  await expect(chip).toContainText("in Europe/Zurich");
+  await expect(chip.locator(".fc-chip-zone")).toContainText("·");
+  await expect(chip.locator(".fc-chip-zone")).toContainText("CET");
 });
 
 test("a repeating event is marked with a word, not only a symbol", async ({ page }) => {
   await openCalendar(page, { items: [occurrence({ series_id: "ser_1" })], count: 1, conflicts: [] });
-  await expect(page.locator(".event").first()).toContainText("repeats");
+  await expect(page.locator(".fc-chip").first()).toContainText("Repeats");
 });
 
 test("a clash is marked with an icon and a word", async ({ page }) => {
@@ -56,7 +56,7 @@ test("a clash is marked with an icon and a word", async ({ page }) => {
     count: 2,
     conflicts: [{ first: "evt_1", second: "evt_2", start: first.start, end: first.end }],
   });
-  await expect(page.locator(".event-clash").first()).toContainText("clash");
+  await expect(page.locator(".fc-chip-clash").first()).toContainText("Clash");
 });
 
 test("a moved occurrence says so", async ({ page }) => {
@@ -65,19 +65,20 @@ test("a moved occurrence says so", async ({ page }) => {
     count: 1,
     conflicts: [],
   });
-  await expect(page.locator(".event").first()).toContainText("moved");
+  await expect(page.locator(".fc-chip").first()).toContainText("Moved");
 });
 
 test("the empty week shows the empty state", async ({ page }) => {
   await openCalendar(page, { items: [], count: 0, conflicts: [] });
+  await expect(page.locator(".fc")).toBeVisible();
   await expect(page.getByText("Nothing scheduled")).toBeVisible();
 });
 
 test("the view switches to month and keeps the events", async ({ page }) => {
   await openCalendar(page, { items: [occurrence()], count: 1, conflicts: [] });
-  await page.getByRole("radio", { name: "Month" }).click();
-  await expect(page.getByRole("grid", { name: "Month view" })).toBeVisible();
-  await expect(page.locator(".month .event").first()).toContainText("Hello Foods weekly");
+  await page.getByRole("button", { name: "Month" }).click();
+  await expect(page.locator(".fc-dayGridMonth-view")).toBeVisible();
+  await expect(page.locator(".fc-chip-title").first()).toContainText("Hello Foods weekly");
 });
 
 // The date phrase parser is pure, so its boundaries are tested directly.

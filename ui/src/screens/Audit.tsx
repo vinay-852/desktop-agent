@@ -44,7 +44,14 @@ export function AuditScreen() {
       </header>
 
       {verify.data ? (
-        verify.data.valid ? (
+        verify.data.entries === 0 ? (
+          <div className="banner banner-amber" role="status">
+            <span>
+              <span aria-hidden="true">⚠</span> Nothing to verify — the log is empty, so this is not
+              proof of anything.
+            </span>
+          </div>
+        ) : verify.data.valid ? (
           <div className="banner banner-teal" role="status">
             <span>
               <span aria-hidden="true">✓</span> Verified — {verify.data.entries} entries checked. No

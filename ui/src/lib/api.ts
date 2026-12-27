@@ -114,3 +114,23 @@ export type Health = {
 export const api = {
   health: () => request<Health>("/health"),
 };
+
+/** The name shown in the rail. Local to this browser; never sent to the backend. */
+const NAME_KEY = "lumi.name";
+
+export const profile = {
+  get(): string {
+    try {
+      return localStorage.getItem(NAME_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  },
+  set(name: string): void {
+    try {
+      localStorage.setItem(NAME_KEY, name.trim());
+    } catch {
+      /* storage may be unavailable; the name is then simply not remembered */
+    }
+  },
+};

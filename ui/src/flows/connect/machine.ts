@@ -23,7 +23,8 @@ export type ConnectContext = {
 export type ConnectEvent =
   | { type: "SUBMIT" }
   | { type: "EDIT" }
-  | { type: "RETRY" };
+  | { type: "RETRY" }
+  | { type: "DISCONNECT" };
 
 export const connectMachine = setup({
   types: {
@@ -85,6 +86,10 @@ export const connectMachine = setup({
         EDIT: { target: "idle", actions: "clearError" },
       },
     },
-    connected: { type: "final" },
+    // Not final: the user can disconnect, which clears the token and returns to
+    // the form. A final state here left the shell with no way out.
+    connected: {
+      on: { DISCONNECT: { target: "idle", actions: "clearError" } },
+    },
   },
 });

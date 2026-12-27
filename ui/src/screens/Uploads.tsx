@@ -3,6 +3,7 @@
 // The backend is resumable: start, append at an offset, complete. Pausing keeps
 // the offset, so resuming continues rather than restarting.
 import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { request } from "../lib/api";
 import type { Upload } from "../lib/types";
 
@@ -19,6 +20,7 @@ type Row = {
 const BLOCKED = /\.(exe|dll|bat|cmd|sh|msi|scr)$/i;
 
 export function UploadsScreen() {
+  const queryClient = useQueryClient();
   const [rows, setRows] = useState<Row[]>([]);
   const [workspace, setWorkspace] = useState("workspace");
   const paused = useRef(false);
@@ -72,13 +74,16 @@ export function UploadsScreen() {
     }
     await request(`/uploads/${uploadId}/complete`, { method: "POST" });
     update(file.name, { status: "done" });
+    // The upload is a job and the file now exists: refresh both lists.
+    await queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    await queryClient.invalidateQueries({ queryKey: ["files"] });
   };
 
   return (
     <section className="uploads">
       <header className="page-head">
         <div>
-          <h2>Uploads and imports</h2>
+          <h2 className="visually-hidden">Uploads and imports</h2>
           <p className="muted">Files on their way in. Pause, resume or cancel.</p>
         </div>
         <label className="field-inline">

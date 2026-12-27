@@ -99,6 +99,7 @@ export function note(overrides: Partial<Record<string, unknown>> = {}) {
     updated_at: "2026-03-01T09:00:00Z",
     deleted_at: null,
     version: 2,
+    pinned: false,
     ...overrides,
   };
 }

@@ -145,6 +145,9 @@ FALLBACK_TRIGGERS: tuple[str, ...] = (
     "auth",
     "connection",
     "invalid_request",
+    # A model that calls a native tool instead of answering with the JSON
+    # contract. Retryable, so the next attempt can state the contract harder.
+    "tool_use_failed",
 )
 
 

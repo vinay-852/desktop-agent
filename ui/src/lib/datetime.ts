@@ -17,12 +17,17 @@ function zoned(iso: string, zone: string): TZDate {
 }
 
 export function zoneAbbreviation(iso: string, zone: string): string {
-  return format(zoned(iso, zone), "zzz");
+  try {
+    const part = new Intl.DateTimeFormat("en-GB", { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(iso));
+    return part.find((item) => item.type === "timeZoneName")?.value ?? format(zoned(iso, zone), "zzz");
+  } catch {
+    return format(zoned(iso, zone), "zzz");
+  }
 }
 
 /** "15:00 IST" — the time in one zone, with its abbreviation. */
 export function timeIn(iso: string, zone: string): string {
-  return format(zoned(iso, zone), "HH:mm zzz");
+  return `${format(zoned(iso, zone), "HH:mm")} ${zoneAbbreviation(iso, zone)}`;
 }
 
 /** "15:00 IST · 10:30 CET" when the event zone differs from the display zone. */

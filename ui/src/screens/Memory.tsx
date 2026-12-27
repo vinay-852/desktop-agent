@@ -5,11 +5,14 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../lib/api";
+import { Icon } from "../components/Icon";
 import { ReadStateView } from "../components/states/ReadStateView";
 import type { Memory, MemoryExplain } from "../lib/types";
 
 export function MemoryScreen() {
   const [explainId, setExplainId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [fact, setFact] = useState("");
 
   const memories = useQuery({
     queryKey: ["memories"],
@@ -50,12 +53,49 @@ export function MemoryScreen() {
         </div>
       </header>
 
+      {adding ? (
+        <form
+          className="card"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!fact.trim()) return;
+            void request("/memories", {
+              method: "POST",
+              body: { content: fact.trim(), kind: "fact", subject: "me", source_type: "user" },
+            }).then(() => {
+              setFact("");
+              setAdding(false);
+              void memories.refetch();
+            });
+          }}
+        >
+          <label htmlFor="new-fact">Fact to remember</label>
+          <input id="new-fact" value={fact} onChange={(event) => setFact(event.target.value)} autoFocus />
+          <div className="editor-actions">
+            <button type="button" className="btn" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={!fact.trim()}>
+              Remember this
+            </button>
+          </div>
+        </form>
+      ) : null}
+
       <div className="memory-body">
         <ReadStateView
           state={state}
           errorTitle="Could not load memory"
           onRetry={() => void memories.refetch()}
-          empty={{ title: "Nothing remembered yet", hint: "Facts Lumi learns appear here." }}
+          empty={{
+            title: "Nothing remembered yet",
+            hint: "Facts Lumi learns appear here. You can also add one yourself.",
+            action: (
+              <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+                <Icon name="plus" size="sm" /> Add a fact
+              </button>
+            ),
+          }}
         >
           {(page) => (
             <ul className="memory-list">

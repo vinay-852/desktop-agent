@@ -76,6 +76,7 @@ class Note:
     updated_at: str
     deleted_at: str | None
     version: int
+    pinned: bool = False
 
 
 @dataclass(frozen=True, slots=True)

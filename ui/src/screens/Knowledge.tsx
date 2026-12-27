@@ -9,7 +9,9 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { request } from "../lib/api";
 import { ChartFigure, LineChart } from "../components/ChartFigure";
 import { ReadStateView } from "../components/states/ReadStateView";
+import { MultiSelect } from "../components/MultiSelect";
 import { SourceChip } from "../components/SourceChip";
+import { Icon } from "../components/Icon";
 import { SafeMarkdown } from "../components/SafeMarkdown";
 import type { AskResponse, Contradiction, EvalRun, IndexStatus } from "../lib/types";
 
@@ -47,12 +49,30 @@ export function KnowledgeScreen() {
 }
 
 function IndexPanel() {
-  const [workspace, setWorkspace] = useState("");
+  // Both pickers are multi-select: index several folders in one go.
+  const [selectedWorkspaces, setSelectedWorkspaces] = useState<string[]>([]);
+  const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [started, setStarted] = useState<string | null>(null);
 
+  const workspaces = useQuery({
+    queryKey: ["workspaces"],
+    queryFn: () => request<{ items: { name: string; path: string }[] }>("/workspaces"),
+  });
+  const listing = useQuery({
+    queryKey: ["files", selectedWorkspaces[0] ?? ""],
+    enabled: selectedWorkspaces.length > 0,
+    queryFn: () =>
+      request<{ items: { name: string; type: string }[] }>(
+        `/files?workspace=${encodeURIComponent(selectedWorkspaces[0]!)}&path=`,
+      ),
+  });
+  const folderOptions = (listing.data?.items ?? [])
+    .filter((item) => item.type === "dir")
+    .map((item) => ({ value: item.name, label: item.name }));
+
   const status = useQuery({
-    queryKey: ["index", workspace],
-    queryFn: () => request<IndexStatus>(`/index${workspace ? `?workspace=${workspace}` : ""}`),
+    queryKey: ["index", selectedWorkspaces],
+    queryFn: () => request<IndexStatus>("/index"),
     refetchInterval: started ? 2000 : false,
   });
 
@@ -66,9 +86,14 @@ function IndexPanel() {
       : ({ status: "ready", data } as const as { status: "ready"; data: IndexStatus });
 
   const scan = async () => {
+    // The backend walks the folder and queues a job, so this is the "add to
+    // index" action, not just a re-scan.
     const started = await request<{ job_id: string }>("/index/scan", {
       method: "POST",
-      body: { workspace: workspace || "workspace", path: "" },
+      body: {
+        workspace: selectedWorkspaces[0] ?? "workspace",
+        paths: selectedFolders.length > 0 ? selectedFolders : [""],
+      },
     });
     setStarted(started.job_id);
     await status.refetch();
@@ -79,12 +104,31 @@ function IndexPanel() {
   return (
     <>
       <div className="index-actions">
-        <label className="field-inline">
-          Workspace
-          <input value={workspace} placeholder="all" onChange={(event) => setWorkspace(event.target.value)} />
-        </label>
-        <button type="button" className="btn btn-primary" onClick={() => void scan()}>
-          Index folder
+        <MultiSelect
+          label="Workspace"
+          emptyLabel="Every workspace"
+          options={(workspaces.data?.items ?? []).map((item) => ({ value: item.name, label: item.name }))}
+          selected={selectedWorkspaces}
+          onChange={(next) => {
+            setSelectedWorkspaces(next);
+            setSelectedFolders([]);
+          }}
+        />
+        <MultiSelect
+          label="Folders"
+          emptyLabel={selectedWorkspaces.length === 0 ? "Pick a workspace first" : "The whole workspace"}
+          disabled={selectedWorkspaces.length === 0}
+          options={folderOptions}
+          selected={selectedFolders}
+          onChange={setSelectedFolders}
+        />
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => void scan()}
+          disabled={selectedWorkspaces.length === 0}
+        >
+          <Icon name="plus" size="sm" /> Add to index
         </button>
         <button
           type="button"
@@ -186,6 +230,8 @@ function QualityPanel() {
   };
 
   const items = contradictions.data?.items ?? [];
+  const [chosen, setChosen] = useState<number | null>(null);
+  const active = items.find((item) => item.id === chosen) ?? items[0];
   const series = (runs.data?.items ?? []).slice().reverse();
   const latest = series.at(-1);
 
@@ -226,33 +272,50 @@ function QualityPanel() {
         {items.length === 0 ? (
           <p className="muted">No open contradictions.</p>
         ) : (
+          <ul className="contradiction-list">
+            {items.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className={chosen === item.id ? "contradiction-item active" : "contradiction-item"}
+                  onClick={() => setChosen(item.id)}
+                >
+                  <strong>{item.question}</strong>
+                  <span className="muted">{item.explanation}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {active ? (
           <Group orientation="horizontal" className="contradiction-group">
             <Panel>
               <div className="source-card">
                 <p className="source-card-title">
-                  <span aria-hidden="true">A</span> {items[0]!.document_a}
+                  <span aria-hidden="true">A</span> {active.document_a}
                 </p>
-                <p className="muted">chunk {items[0]!.chunk_a}</p>
+                <p className="muted">chunk {active.chunk_a}</p>
               </div>
             </Panel>
             <Separator className="resize-handle" aria-label="Resize the source panes" />
             <Panel>
               <div className="source-card">
                 <p className="source-card-title">
-                  <span aria-hidden="true">B</span> {items[0]!.document_b}
+                  <span aria-hidden="true">B</span> {active.document_b}
                 </p>
-                <p className="muted">chunk {items[0]!.chunk_b}</p>
+                <p className="muted">chunk {active.chunk_b}</p>
               </div>
             </Panel>
           </Group>
-        )}
+        ) : null}
 
-        {items.length > 0 ? (
+        {active ? (
           <div className="contradiction-body">
             <p>
-              <strong>{items[0]!.question}</strong>
+              <strong>{active.question}</strong>
             </p>
-            <p className="muted">{items[0]!.explanation}</p>
+            <p className="muted">{active.explanation}</p>
             <p className="hint">
               Lumi does not pick one. It shows both and tells you which is newer. You decide.
             </p>
@@ -261,7 +324,7 @@ function QualityPanel() {
                 type="button"
                 className="btn"
                 onClick={() =>
-                  void request(`/contradictions/${items[0]!.id}/dismiss`, { method: "POST" }).then(() =>
+                  void request(`/contradictions/${active.id}/dismiss`, { method: "POST" }).then(() =>
                     contradictions.refetch(),
                   )
                 }

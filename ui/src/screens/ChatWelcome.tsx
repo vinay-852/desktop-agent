@@ -3,11 +3,19 @@
 import { ReadStateView } from "../components/states/ReadStateView";
 import type { ReadState } from "../lib/state";
 
+// Prompts that work against a fresh install, not names from the design document.
 const SUGGESTIONS = [
   "What is on my calendar tomorrow?",
-  "Add a task: send the Alpha budget",
-  "Summarise the Beacon meeting",
+  "Add a task to call the dentist",
+  "What can you help me with?",
 ];
+
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
 
 export function ChatWelcome({ state }: { state: ReadState<never[]> }) {
   return (
@@ -15,7 +23,7 @@ export function ChatWelcome({ state }: { state: ReadState<never[]> }) {
       state={state}
       errorTitle="Could not load your week"
       empty={{
-        title: "Good evening, Meera",
+        title: greeting(),
         hint: "Ask about your week, your notes or your documents.",
         action: (
           <div className="chips">

@@ -7,12 +7,12 @@ import { ReadStateView } from "../components/states/ReadStateView";
 import type { Job, QueueState } from "../lib/types";
 
 const STATUS_LABEL: Record<string, string> = {
+  queued: "Waiting",
   running: "Running",
-  waiting: "Waiting",
+  succeeded: "Finished",
   failed: "Failed",
-  finished: "Finished",
-  cancelled: "Cancelled",
   dead: "Gave up",
+  cancelled: "Cancelled",
 };
 
 export function JobsScreen({ uploads }: { uploads?: React.ReactNode } = {}) {
@@ -61,19 +61,20 @@ export function JobsScreen({ uploads }: { uploads?: React.ReactNode } = {}) {
       </header>
 
       <div className="stat-row">
-        <Stat label="Running" value={queue.data?.running ?? 0} />
-        <Stat label="Waiting" value={queue.data?.waiting ?? 0} />
-        <Stat label="Failed" value={queue.data?.failed ?? 0} />
-        <Stat label="Finished" value={queue.data?.finished ?? 0} />
+        <Stat label="Running" value={queue.data?.counts.running ?? 0} />
+        <Stat label="Waiting" value={queue.data?.counts.queued ?? 0} />
+        <Stat label="Failed" value={(queue.data?.counts.failed ?? 0) + (queue.data?.counts.dead ?? 0)} />
+        <Stat label="Finished" value={queue.data?.counts.succeeded ?? 0} />
       </div>
 
       <div className="segmented" role="radiogroup" aria-label="Filter jobs">
         {[
           ["", "All"],
+          ["queued", "Waiting"],
           ["running", "Running"],
-          ["waiting", "Waiting"],
           ["failed", "Failed"],
-          ["finished", "Finished"],
+          ["succeeded", "Finished"],
+          ["dead", "Gave up"],
         ].map(([value, label]) => (
           // value is typed as string, never undefined
           <button
@@ -145,7 +146,7 @@ export function JobsScreen({ uploads }: { uploads?: React.ReactNode } = {}) {
                       >
                         Retry
                       </button>
-                    ) : job.status === "running" || job.status === "waiting" ? (
+                    ) : job.status === "running" || job.status === "queued" ? (
                       <button
                         type="button"
                         className="btn"

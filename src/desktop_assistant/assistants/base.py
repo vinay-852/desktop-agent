@@ -62,7 +62,12 @@ JSON_CONTRACT = (
     "Answer with JSON only, no prose and no code fences. Either "
     '{"reply": "<your answer>"} when you can answer, or '
     '{"action": "<tool name>", "args": {...}} when you need a tool. '
-    "After a tool result, decide again; do not invent tool results."
+    "After a tool result, decide again; do not invent tool results. "
+    # Some models answer with a native function call instead, which the provider
+    # rejects when tool calling is not enabled on the request.
+    "Do not emit a function call or tool-call object. The tools are described "
+    "above only so you can name one in the action field; there is no function-"
+    "calling interface. Your entire answer must be one JSON object."
 )
 
 
@@ -189,7 +194,10 @@ class Assistant:
         parts = [self.instructions]
         catalogue = tool_registry.catalogue(self.tool_names)
         if catalogue:
-            parts.append("Tools available:\n" + json.dumps(catalogue, sort_keys=True))
+            parts.append(
+                "Actions you may name in the action field (this is a menu, not a "
+                "function-calling interface):\n" + json.dumps(catalogue, sort_keys=True)
+            )
             parts.append(JSON_CONTRACT)
         else:
             parts.append("Answer plainly; you have no tools.")
@@ -361,9 +369,19 @@ class ChatAssistant(Assistant):
 
     name = "chat"
     description = "A general assistant for questions and drafting."
+    tool_names = (
+        "create_note",
+        "append_note",
+        "find_notes",
+        "read_file",
+        "list_files",
+        "write_file",
+        "remember",
+        "recall",
+    )
     instructions = (
         "You are a local desktop assistant. Answer questions clearly and briefly. "
-        "You cannot change the user's data."
+        "You can keep notes and remember facts; you cannot change tasks or the calendar."
     )
 
 
@@ -384,7 +402,20 @@ class CalendarAssistant(Assistant):
 
     name = "calendar"
     description = "Answers about the calendar and creates, moves or cancels events."
-    tool_names = ("list_events", "create_event", "move_event", "cancel_event", "remember", "recall")
+    tool_names = (
+        "list_events",
+        "create_event",
+        "move_event",
+        "cancel_event",
+        "create_note",
+        "append_note",
+        "find_notes",
+        "read_file",
+        "list_files",
+        "write_file",
+        "remember",
+        "recall",
+    )
     instructions = (
         "You are the user's calendar assistant. Resolve relative dates against the current "
         "time in the user's time zone, ask only when an event is genuinely ambiguous, and "
@@ -397,11 +428,43 @@ class TaskAssistant(Assistant):
 
     name = "task"
     description = "Answers about tasks and creates or completes them."
-    tool_names = ("list_tasks", "create_task", "complete_task", "remember", "recall")
+    tool_names = (
+        "list_tasks",
+        "create_task",
+        "complete_task",
+        "read_file",
+        "list_files",
+        "write_file",
+        "remember",
+        "recall",
+    )
     instructions = (
         "You are the user's task assistant. Keep task titles short and concrete, and "
         "confirm what you changed."
     )
+
+
+def custom_assistant(
+    row: Any,
+    gateway: Gateway,
+    services: Services,
+    settings_provider: Callable[[], Settings] | None = None,
+) -> Assistant:
+    """Build a runnable assistant from a saved row."""
+    tools = tuple(row.tools)
+    if row.access == "read":
+        # Read-only keeps the tools that cannot change anything.
+        tools = tuple(name for name in tools if name.startswith(("list_", "find_", "recall")))
+    elif row.access == "none":
+        tools = ()
+
+    class Built(Assistant):
+        name = row.name
+        description = row.description or "A custom assistant."
+        tool_names = tools
+        instructions = row.instructions
+
+    return Built(gateway, services, settings_provider)
 
 
 def build_assistants(

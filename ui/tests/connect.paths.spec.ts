@@ -62,7 +62,7 @@ const SCENARIOS = [
     token: true,
     expect: async (page: import("@playwright/test").Page) => {
       await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
-      await expect(page.getByText("Good evening, Meera")).toBeVisible();
+      await expect(page.getByText(/Good (morning|afternoon|evening)/)).toBeVisible();
     },
   },
 ];
