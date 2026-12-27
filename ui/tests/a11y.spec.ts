@@ -205,6 +205,51 @@ test("uploads has no violations", async ({ page }) => {
   await scan(page, "uploads");
 });
 
+test("knowledge has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/index*", (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        documents: 1, chunks: 12, by_status: { indexed: 1 },
+        documents_detail: [
+          { id: "d1", workspace: "alpha", path: "Reports/budget.xlsx", kind: "xlsx", status: "indexed", chunks: 12, error: null, indexed_at: "2026-03-01T09:00:00Z" },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await expect(page.getByRole("rowheader", { name: "Reports/budget.xlsx" })).toBeVisible();
+  await scan(page, "knowledge-index");
+});
+
+test("contradictions have no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/index*", (r) =>
+    r.fulfill({ status: 200, json: { documents: 0, chunks: 0, by_status: {}, documents_detail: [] } }),
+  );
+  await page.route("**/api/v1/contradictions*", (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        items: [
+          { id: 7, question: "Alpha total budget", document_a: "budget.xlsx", chunk_a: 4, document_b: "plan.docx", chunk_b: 11, explanation: "The approved budget is $1.4M.", status: "open", created_at: "2026-03-03T09:00:00Z" },
+        ],
+        count: 1,
+      },
+    }),
+  );
+  await page.route("**/api/v1/eval/runs*", (r) => r.fulfill({ status: 200, json: { items: [], count: 0 } }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Assistants", exact: true }).click();
+  await page.getByRole("radio", { name: "Contradictions & quality" }).click();
+  await expect(page.locator(".source-card").first()).toBeVisible();
+  await scan(page, "knowledge-contradictions");
+});
+
 test("a 2 px focus ring is present and never removed", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);

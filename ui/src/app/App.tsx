@@ -15,6 +15,7 @@ const FilesScreen = lazy(() => import("../screens/Files").then((m) => ({ default
 const JobsScreen = lazy(() => import("../screens/Jobs").then((m) => ({ default: m.JobsScreen })));
 const UploadsScreen = lazy(() => import("../screens/Uploads").then((m) => ({ default: m.UploadsScreen })));
 const ModelsScreen = lazy(() => import("../screens/Models").then((m) => ({ default: m.ModelsScreen })));
+const KnowledgeScreen = lazy(() => import("../screens/Knowledge").then((m) => ({ default: m.KnowledgeScreen })));
 const CostScreen = lazy(() => import("../screens/Cost").then((m) => ({ default: m.CostScreen })));
 import { SettingsScreen } from "../screens/Settings";
 import { TasksScreen } from "../screens/Tasks";
@@ -101,6 +102,8 @@ function AppInner() {
       {destination === "documents" ? <UploadsScreen /> : null}
       {destination === "models" ? <ModelsScreen /> : null}
       {destination === "usage" ? <CostScreen /> : null}
+      {destination === "documents" || destination === "runs" ? null : null}
+      {destination === "assistants" ? <KnowledgeScreen /> : null}
       {!["chat", "settings", "tasks", "notes", "calendar", "files", "jobs", "documents", "models", "usage"].includes(destination) ? (
         <Placeholder name={TITLES[destination] ?? destination} />
       ) : null}

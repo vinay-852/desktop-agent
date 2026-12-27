@@ -145,3 +145,59 @@ export type CostTotals = {
   cost_usd: number;
   by_model: { model: string; calls: number; cost_usd: number }[];
 };
+
+export type IndexedDocument = {
+  id: string;
+  workspace: string;
+  path: string;
+  kind: string;
+  status: string;
+  chunks: number;
+  error: string | null;
+  indexed_at: string | null;
+};
+
+export type IndexStatus = {
+  documents?: number;
+  chunks?: number;
+  by_status?: Record<string, number>;
+  documents_detail: IndexedDocument[];
+};
+
+export type Contradiction = {
+  id: number;
+  question: string;
+  document_a: string;
+  chunk_a: number;
+  document_b: string;
+  chunk_b: number;
+  explanation: string;
+  status: "open" | "dismissed";
+  created_at: string;
+};
+
+export type Source = {
+  document: string;
+  path?: string;
+  chunk?: number;
+  excerpt?: string;
+  score?: number;
+};
+
+export type AskResponse = {
+  reply: string;
+  found: boolean;
+  sources: Source[];
+  conflicts: Contradiction[];
+  usage: { model: string; tokens_in: number; tokens_out: number; cost_usd: number };
+};
+
+export type EvalRun = {
+  id: number;
+  ran_at: string;
+  k: number;
+  questions: number;
+  recall: number;
+  mrr: number;
+  details: string;
+};

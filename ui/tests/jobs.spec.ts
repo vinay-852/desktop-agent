@@ -63,13 +63,26 @@ test("retry posts to the job's retry endpoint", async ({ page }) => {
 });
 
 test("the queue can be paused and the button flips", async ({ page }) => {
-  await openJobs(page, [job()]);
-  await page.route("**/api/v1/queue/pause", (r) => r.fulfill({ status: 200, json: {} }));
-  await page.route("**/api/v1/queue*", (r) =>
-    r.fulfill({ status: 200, json: { ...QUEUE, paused: true } }),
+  await signIn(page);
+  // One handler answers both the poll and the pause, so there is no race between
+  // a 2 s refetch and a route registered later. The state flips after the POST.
+  let paused = false;
+  // Registered last so it wins for /queue/pause; the broader handler below only
+  // answers the poll.
+  await page.route("**/api/v1/queue**", (r) =>
+    r.fulfill({ status: 200, json: { ...QUEUE, paused } }),
   );
+  await page.route("**/api/v1/queue/pause", (r) => {
+    paused = true;
+    return r.fulfill({ status: 200, json: {} });
+  });
+  await page.route("**/api/v1/jobs**", (r) =>
+    r.fulfill({ status: 200, json: { items: [job()], count: 1 } }),
+  );
+  await page.getByRole("button", { name: "Jobs", exact: true }).click();
+
   await page.getByRole("button", { name: "Pause new jobs" }).click();
-  await expect(page.getByRole("button", { name: "Resume new jobs" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume new jobs" })).toBeVisible({ timeout: 10_000 });
 });
 
 test("an empty queue says so", async ({ page }) => {
