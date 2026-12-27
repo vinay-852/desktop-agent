@@ -45,12 +45,13 @@ export const tokenStore = {
 export type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
+  headers?: Record<string, string>;
   timeoutMs?: number;
   signal?: AbortSignal;
 };
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT_MS, signal } = options;
+  const { method = "GET", body, headers: extra, timeoutMs = DEFAULT_TIMEOUT_MS, signal } = options;
   const token = tokenStore.get();
 
   const controller = new AbortController();
@@ -58,7 +59,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort);
 
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: "application/json", ...extra };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
 

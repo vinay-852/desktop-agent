@@ -5,6 +5,7 @@
   --teal: #28d1cd;
   --mint: #88fffe;
   --primary: #0b7f76; /* 4.87:1 with white text */
+  --link-strong: #0a6e66; /* 5.56:1 on the selected-row tint */
   --primary-ink: #ffffff;
   --bg: #f4f7f6;
   --surface: #ffffff;
@@ -27,6 +28,7 @@
 }
 
 [data-theme="dark"] {
+  --link-strong: #5eead4;
   /* Status colours are retuned per theme so they keep their meaning and their
      contrast; the light values fail on a dark surface. */
   --ok: #4ade80;
@@ -321,3 +323,91 @@ button, input, select { font: inherit; color: inherit; }
   }
   .spinner { animation: none; border-right-color: currentColor; }
 }
+
+/* ---------- visually hidden (keeps the accessible name) ---------- */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- tables and lists ---------- */
+
+.link { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; color: inherit; text-decoration: underline; }
+.link:hover { color: var(--link-strong); }
+.row-selected { background: color-mix(in srgb, var(--teal) 14%, transparent); }
+.field-inline { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.field-inline select { height: 34px; border-radius: 8px; border: 1px solid var(--border); padding: 0 8px; background: var(--surface); }
+
+.badge-p1 { color: var(--danger); }
+.badge-p2 { color: var(--warn); }
+.badge-p3 { color: var(--text-2); }
+
+.tasks-body, .notes-body { display: grid; grid-template-columns: 1fr 380px; gap: var(--gap); align-items: start; }
+@media (max-width: 1279px) {
+  .tasks-body, .notes-body { grid-template-columns: 1fr; }
+}
+
+.editor, .note-editor {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  padding: 16px;
+  display: grid;
+  gap: 8px;
+}
+.editor-head { display: flex; justify-content: space-between; align-items: center; }
+.editor-head h3 { margin: 0; font-size: 16px; }
+.editor label, .note-editor label { font-size: 12.5px; font-weight: 600; }
+.editor input, .editor textarea, .note-body {
+  width: 100%;
+  border-radius: var(--r-input);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  padding: 8px 10px;
+  min-height: 38px;
+}
+.editor textarea { min-height: 120px; resize: vertical; }
+.note-body { min-height: 320px; font-family: inherit; line-height: 1.55; }
+.editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---------- save status ---------- */
+
+.save-status { font-size: 12.5px; margin: 0; display: flex; gap: 6px; align-items: center; }
+.save-ok { color: var(--ok); }
+.save-warn { color: var(--warn); }
+.save-bad { color: var(--danger); }
+
+.conflict { border: 1px solid var(--warn); border-radius: var(--r-input); padding: 10px; background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.conflict-title { font-weight: 600; margin: 0 0 4px; }
+.conflict-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+/* ---------- notes ---------- */
+
+.note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.note-item {
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+.note-item.active { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 12%, var(--surface)); }
+.note-item span { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- diff ---------- */
+
+.diff { margin: 0; font: 12px/20px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px; overflow: auto; max-height: 380px; }
+.diff-line { display: block; white-space: pre-wrap; }
+.diff-marker { display: inline-block; width: 1.2em; color: var(--text-2); }
+.diff-added { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.diff-removed { background: color-mix(in srgb, var(--danger) 16%, transparent); }

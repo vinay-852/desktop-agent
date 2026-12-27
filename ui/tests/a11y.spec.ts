@@ -59,6 +59,54 @@ test("dark theme has no violations", async ({ page }) => {
   await scan(page, "chat-welcome-dark");
 });
 
+test("tasks list has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/tasks*", (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        items: [
+          {
+            id: "tsk_1", title: "Send Alpha budget", details: "", status: "open", priority: 1,
+            project_id: "Alpha", due_at: null, completed_at: null, created_at: "2026-03-01T09:00:00Z",
+            updated_at: "2026-03-01T09:00:00Z", deleted_at: null, version: 1,
+          },
+        ],
+        count: 1,
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByText("Send Alpha budget")).toBeVisible();
+  await scan(page, "tasks");
+});
+
+test("tasks editor has no violations", async ({ page }) => {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.route("**/api/v1/tasks*", (r) =>
+    r.fulfill({
+      status: 200,
+      json: {
+        items: [
+          {
+            id: "tsk_1", title: "Send Alpha budget", details: "", status: "open", priority: 1,
+            project_id: "Alpha", due_at: null, completed_at: null, created_at: "2026-03-01T09:00:00Z",
+            updated_at: "2026-03-01T09:00:00Z", deleted_at: null, version: 1,
+          },
+        ],
+        count: 1,
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await page.getByRole("button", { name: "Send Alpha budget" }).click();
+  await scan(page, "tasks-editor");
+});
+
 test("a 2 px focus ring is present and never removed", async ({ page }) => {
   await mockBackend(page, { kind: "ok" });
   await setToken(page);

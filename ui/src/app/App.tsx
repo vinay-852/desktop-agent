@@ -7,6 +7,8 @@ import { Shell, type Banner, type Destination } from "./Shell";
 import { ConnectScreen } from "../flows/connect/ConnectScreen";
 import { ChatWelcome } from "../screens/ChatWelcome";
 import { SettingsScreen } from "../screens/Settings";
+import { TasksScreen } from "../screens/Tasks";
+import { NotesScreen } from "../screens/Notes";
 import { api, tokenStore } from "../lib/api";
 import { connectMachine } from "../flows/connect/machine";
 import type { ReadState } from "../lib/state";
@@ -18,6 +20,8 @@ const queryClient = new QueryClient({
 const TITLES: Partial<Record<Destination, string>> = {
   chat: "Chat",
   settings: "Settings",
+  tasks: "Tasks",
+  notes: "Notes",
 };
 
 function Placeholder({ name }: { name: string }) {
@@ -68,7 +72,9 @@ function AppInner() {
     >
       {destination === "chat" ? <ChatWelcome state={welcome} /> : null}
       {destination === "settings" ? <SettingsScreen /> : null}
-      {destination !== "chat" && destination !== "settings" ? (
+      {destination === "tasks" ? <TasksScreen /> : null}
+      {destination === "notes" ? <NotesScreen /> : null}
+      {!["chat", "settings", "tasks", "notes"].includes(destination) ? (
         <Placeholder name={TITLES[destination] ?? destination} />
       ) : null}
     </Shell>

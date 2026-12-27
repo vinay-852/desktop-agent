@@ -41,3 +41,79 @@ export async function setToken(page: Page, token = "test-token"): Promise<void> 
     sessionStorage.setItem("lumi.token", value);
   }, token);
 }
+
+export type RouteReply =
+  | { kind: "json"; status?: number; body: unknown; headers?: Record<string, string> }
+  | { kind: "abort" }
+  | { kind: "sequence"; replies: RouteReply[] };
+
+// Serve a canned reply per call, so a retry can differ from the first attempt.
+export async function route(
+  page: Page,
+  path: string,
+  reply: RouteReply | RouteReply[],
+): Promise<{ calls: () => number }> {
+  const replies = Array.isArray(reply) ? reply : [reply];
+  let calls = 0;
+  await page.route(`**${path}*`, async (r) => {
+    const current = replies[Math.min(calls, replies.length - 1)]!;
+    calls += 1;
+    if (current.kind === "abort") return r.abort("connectionrefused");
+    if (current.kind === "json") {
+      return r.fulfill({
+        status: current.status ?? 200,
+        json: current.body,
+        headers: current.headers,
+      });
+    }
+    return r.fulfill({ status: 200, json: {} });
+  });
+  return { calls: () => calls };
+}
+
+export function task(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "tsk_1",
+    title: "Send Alpha budget to Rohan",
+    details: "",
+    status: "open",
+    priority: 1,
+    project_id: "Alpha",
+    due_at: new Date().toISOString(),
+    completed_at: null,
+    created_at: "2026-03-01T09:00:00Z",
+    updated_at: "2026-03-01T09:00:00Z",
+    deleted_at: null,
+    version: 3,
+    ...overrides,
+  };
+}
+
+export function note(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "nte_1",
+    title: "Alpha migration",
+    body: "Window\nSaturday 22:00\nRollback",
+    project_id: null,
+    created_at: "2026-03-01T09:00:00Z",
+    updated_at: "2026-03-01T09:00:00Z",
+    deleted_at: null,
+    version: 2,
+    ...overrides,
+  };
+}
+
+export async function openTasks(page: Page) {
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+}
+
+export async function openNotes(page: Page) {
+  await page.getByRole("button", { name: "Notes", exact: true }).click();
+}
+
+export async function signIn(page: Page) {
+  await mockBackend(page, { kind: "ok" });
+  await setToken(page);
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Main" }).waitFor();
+}
