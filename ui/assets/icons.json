@@ -1,0 +1,327 @@
+{
+  "source": "lucide",
+  "version": "0.577.0",
+  "license": "ISC",
+  "stroke_width": 1.5,
+  "size": 24,
+  "count": 79,
+  "icons": {
+    "arrow-left": {
+      "lucide": "arrow-left",
+      "file": "icons/arrow-left.svg"
+    },
+    "arrow-right": {
+      "lucide": "arrow-right",
+      "file": "icons/arrow-right.svg"
+    },
+    "badge-check": {
+      "lucide": "badge-check",
+      "file": "icons/badge-check.svg"
+    },
+    "bell-ring": {
+      "lucide": "bell-ring",
+      "file": "icons/bell-ring.svg"
+    },
+    "book-open": {
+      "lucide": "book-open",
+      "file": "icons/book-open.svg"
+    },
+    "bot": {
+      "lucide": "bot",
+      "file": "icons/bot.svg"
+    },
+    "brain": {
+      "lucide": "brain",
+      "file": "icons/brain.svg"
+    },
+    "calendar": {
+      "lucide": "calendar",
+      "file": "icons/calendar.svg"
+    },
+    "calendar-clock": {
+      "lucide": "calendar-clock",
+      "file": "icons/calendar-clock.svg"
+    },
+    "calendar-plus": {
+      "lucide": "calendar-plus",
+      "file": "icons/calendar-plus.svg"
+    },
+    "chart-line": {
+      "lucide": "chart-line",
+      "file": "icons/chart-line.svg"
+    },
+    "check": {
+      "lucide": "check",
+      "file": "icons/check.svg"
+    },
+    "chevron-down": {
+      "lucide": "chevron-down",
+      "file": "icons/chevron-down.svg"
+    },
+    "chevron-left": {
+      "lucide": "chevron-left",
+      "file": "icons/chevron-left.svg"
+    },
+    "chevron-right": {
+      "lucide": "chevron-right",
+      "file": "icons/chevron-right.svg"
+    },
+    "circle-alert": {
+      "lucide": "circle-alert",
+      "file": "icons/circle-alert.svg"
+    },
+    "circle-check": {
+      "lucide": "circle-check",
+      "file": "icons/circle-check.svg"
+    },
+    "circle-help": {
+      "lucide": "circle-question-mark",
+      "file": "icons/circle-help.svg",
+      "alias_of": "circle-help"
+    },
+    "circle-x": {
+      "lucide": "circle-x",
+      "file": "icons/circle-x.svg"
+    },
+    "clock": {
+      "lucide": "clock",
+      "file": "icons/clock.svg"
+    },
+    "coins": {
+      "lucide": "coins",
+      "file": "icons/coins.svg"
+    },
+    "copy": {
+      "lucide": "copy",
+      "file": "icons/copy.svg"
+    },
+    "cpu": {
+      "lucide": "cpu",
+      "file": "icons/cpu.svg"
+    },
+    "download": {
+      "lucide": "download",
+      "file": "icons/download.svg"
+    },
+    "eye": {
+      "lucide": "eye",
+      "file": "icons/eye.svg"
+    },
+    "file-text": {
+      "lucide": "file-text",
+      "file": "icons/file-text.svg"
+    },
+    "folder": {
+      "lucide": "folder",
+      "file": "icons/folder.svg"
+    },
+    "folder-lock": {
+      "lucide": "folder-lock",
+      "file": "icons/folder-lock.svg"
+    },
+    "folder-open": {
+      "lucide": "folder-open",
+      "file": "icons/folder-open.svg"
+    },
+    "git-branch": {
+      "lucide": "git-branch",
+      "file": "icons/git-branch.svg"
+    },
+    "hand": {
+      "lucide": "hand",
+      "file": "icons/hand.svg"
+    },
+    "history": {
+      "lucide": "history",
+      "file": "icons/history.svg"
+    },
+    "inbox": {
+      "lucide": "inbox",
+      "file": "icons/inbox.svg"
+    },
+    "info": {
+      "lucide": "info",
+      "file": "icons/info.svg"
+    },
+    "key-round": {
+      "lucide": "key-round",
+      "file": "icons/key-round.svg"
+    },
+    "keyboard": {
+      "lucide": "keyboard",
+      "file": "icons/keyboard.svg"
+    },
+    "link": {
+      "lucide": "link",
+      "file": "icons/link.svg"
+    },
+    "list-checks": {
+      "lucide": "list-checks",
+      "file": "icons/list-checks.svg"
+    },
+    "loader": {
+      "lucide": "loader",
+      "file": "icons/loader.svg"
+    },
+    "lock": {
+      "lucide": "lock",
+      "file": "icons/lock.svg"
+    },
+    "merge": {
+      "lucide": "merge",
+      "file": "icons/merge.svg"
+    },
+    "message-square": {
+      "lucide": "message-square",
+      "file": "icons/message-square.svg"
+    },
+    "paperclip": {
+      "lucide": "paperclip",
+      "file": "icons/paperclip.svg"
+    },
+    "pause": {
+      "lucide": "pause",
+      "file": "icons/pause.svg"
+    },
+    "pencil": {
+      "lucide": "pencil",
+      "file": "icons/pencil.svg"
+    },
+    "play": {
+      "lucide": "play",
+      "file": "icons/play.svg"
+    },
+    "plug": {
+      "lucide": "plug",
+      "file": "icons/plug.svg"
+    },
+    "plus": {
+      "lucide": "plus",
+      "file": "icons/plus.svg"
+    },
+    "presentation": {
+      "lucide": "presentation",
+      "file": "icons/presentation.svg"
+    },
+    "puzzle": {
+      "lucide": "puzzle",
+      "file": "icons/puzzle.svg"
+    },
+    "redo-2": {
+      "lucide": "redo-2",
+      "file": "icons/redo-2.svg"
+    },
+    "refresh-cw": {
+      "lucide": "refresh-cw",
+      "file": "icons/refresh-cw.svg"
+    },
+    "repeat": {
+      "lucide": "repeat",
+      "file": "icons/repeat.svg"
+    },
+    "rotate-ccw": {
+      "lucide": "rotate-ccw",
+      "file": "icons/rotate-ccw.svg"
+    },
+    "route": {
+      "lucide": "route",
+      "file": "icons/route.svg"
+    },
+    "scroll-text": {
+      "lucide": "scroll-text",
+      "file": "icons/scroll-text.svg"
+    },
+    "search": {
+      "lucide": "search",
+      "file": "icons/search.svg"
+    },
+    "send": {
+      "lucide": "send",
+      "file": "icons/send.svg"
+    },
+    "server": {
+      "lucide": "server",
+      "file": "icons/server.svg"
+    },
+    "settings": {
+      "lucide": "settings",
+      "file": "icons/settings.svg"
+    },
+    "shield-alert": {
+      "lucide": "shield-alert",
+      "file": "icons/shield-alert.svg"
+    },
+    "shield-check": {
+      "lucide": "shield-check",
+      "file": "icons/shield-check.svg"
+    },
+    "sliders-horizontal": {
+      "lucide": "sliders-horizontal",
+      "file": "icons/sliders-horizontal.svg"
+    },
+    "sparkles": {
+      "lucide": "sparkles",
+      "file": "icons/sparkles.svg"
+    },
+    "square": {
+      "lucide": "square",
+      "file": "icons/square.svg"
+    },
+    "sticky-note": {
+      "lucide": "sticky-note",
+      "file": "icons/sticky-note.svg"
+    },
+    "tag": {
+      "lucide": "tag",
+      "file": "icons/tag.svg"
+    },
+    "timer": {
+      "lucide": "timer",
+      "file": "icons/timer.svg"
+    },
+    "trash-2": {
+      "lucide": "trash-2",
+      "file": "icons/trash-2.svg"
+    },
+    "triangle-alert": {
+      "lucide": "triangle-alert",
+      "file": "icons/triangle-alert.svg"
+    },
+    "undo-2": {
+      "lucide": "undo-2",
+      "file": "icons/undo-2.svg"
+    },
+    "upload": {
+      "lucide": "upload",
+      "file": "icons/upload.svg"
+    },
+    "user": {
+      "lucide": "user",
+      "file": "icons/user.svg"
+    },
+    "users": {
+      "lucide": "users",
+      "file": "icons/users.svg"
+    },
+    "webhook": {
+      "lucide": "webhook",
+      "file": "icons/webhook.svg"
+    },
+    "wifi-off": {
+      "lucide": "wifi-off",
+      "file": "icons/wifi-off.svg"
+    },
+    "workflow": {
+      "lucide": "workflow",
+      "file": "icons/workflow.svg"
+    },
+    "wrench": {
+      "lucide": "wrench",
+      "file": "icons/wrench.svg"
+    },
+    "x": {
+      "lucide": "x",
+      "file": "icons/x.svg"
+    }
+  }
+}

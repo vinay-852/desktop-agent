@@ -1,0 +1,130 @@
+/*
+ * Lumi design tokens.
+ *
+ * The design document references tokens/tokens.css but never shows its contents,
+ * so this file is reconstructed from the colours the document does record:
+ *   - brand teal and the mint tile, sampled from the logo screenshots
+ *   - status colours named in the transcript: green = connected/done,
+ *     amber = reconnecting/warning, rose = not reachable/failed/blocked,
+ *     purple = dry run / would do
+ *   - surfaces: "cards on a soft grey-green background", dark theme surfaces
+ * Spacing, radius, type and motion values come straight from the redlines and
+ * the "Type, Spacing, Radius & Layout" and "Icons & Motion" pages.
+ *
+ * Treat the colour values as a starting point to correct against the real
+ * tokens.css when it turns up.
+ */
+
+:root {
+  /* Brand */
+  --lumi-teal: #28d1cd;
+  --lumi-mint: #88fffe;
+  --lumi-ink: #1f2933;
+
+  /* Surfaces (light) */
+  --bg: #f4f7f6;
+  --surface: #ffffff;
+  --surface-soft: #f9fbfa;
+  --border: #e2e8e6;
+  --text: #1f2933;
+  --text-2: #52606d;
+  --text-3: #7b8794;
+
+  /* Primary action */
+  --primary: #14b8a6;
+  --primary-hover: #0f9c8e;
+  --primary-ink: #ffffff;
+
+  /* Status: colour never carries meaning alone (icon + word) */
+  --ok: #0f9d58;
+  --ok-bg: #e7f6ec;
+  --warn: #b45309;
+  --warn-bg: #fdf3e2;
+  --danger: #c2410c;
+  --danger-bg: #fdeceb;
+  --info: #2563eb;
+  --info-bg: #eaf1fd;
+  --dry-run: #7c3aed;
+  --dry-run-bg: #f2edfd;
+
+  /* Spacing: 4 px grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Radius */
+  --radius-1: 6px;
+  --radius-2: 8px;
+  --radius-3: 10px;
+  --radius-4: 12px;
+  --radius-card: 16px;
+
+  /* Layout */
+  --rail-w: 218px;
+  --rail-w-md: 200px;
+  --rail-w-sm: 64px;
+  --topbar-h: 54px;
+  --content-pad-y: 18px;
+  --content-pad-x: 22px;
+  --content-gap: 16px;
+  --table-row-h: 54px;
+  --table-row-h-compact: 40px;
+  --table-head-h: 36px;
+
+  /* Type: one font */
+  --font-sans: Montserrat, Poppins, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-display: 700 28px/36px var(--font-sans);
+  --text-page-title: 700 21px/28px var(--font-sans);
+  --text-section: 700 16px/24px var(--font-sans);
+  --text-body: 400 14px/22px var(--font-sans);
+  --text-body-small: 400 12.5px/19px var(--font-sans);
+  --text-label: 700 11.5px/16px var(--font-sans);
+  --text-mono: 400 12px/20px var(--font-mono);
+
+  /* Motion */
+  --dur-instant: 80ms;
+  --dur-quick: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 320ms;
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+
+  /* Focus: 2 px teal, 3:1 against its surroundings, never removed */
+  --focus-ring: 0 0 0 2px var(--lumi-teal);
+}
+
+[data-theme="dark"] {
+  --bg: #0f1514;
+  --surface: #17201f;
+  --surface-soft: #1c2625;
+  --border: #2a3634;
+  --text: #e6edec;
+  --text-2: #a7b4b1;
+  --text-3: #7c8a87;
+
+  --primary: #2dd4bf;
+  --primary-hover: #5eead4;
+  --primary-ink: #06201c;
+
+  --ok-bg: #12301f;
+  --warn-bg: #33260f;
+  --danger-bg: #341b18;
+  --info-bg: #14233d;
+  --dry-run-bg: #241a3d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-instant: 0ms;
+    --dur-quick: 0ms;
+    --dur-base: 0ms;
+    --dur-slow: 0ms;
+  }
+}

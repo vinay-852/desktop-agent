@@ -43,3 +43,14 @@ build/
 .DS_Store
 .idea/
 .vscode/
+
+# --- UI toolchain (installed locally, never committed) ---
+# The Node runtime lives in .toolchain/ so the build does not depend on a
+# system install. It is ~100 MB of binaries: ignored, recreated by ui/bootstrap.sh.
+.toolchain/
+ui/node_modules/
+ui/dist/
+ui/test-results/
+ui/playwright-report/
+ui/.vite/
+ui/*.tsbuildinfo
